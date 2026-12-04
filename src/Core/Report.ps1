@@ -49,14 +49,47 @@ function Get-UdpStoreAppCount {
     return @($packages | Where-Object { -not $_.IsFramework -and [string]$_.SignatureKind -eq 'Store' } | ForEach-Object { $_.Name } | Sort-Object -Unique).Count
 }
 
+# RAM in use as Task Manager shows it: total memory minus available memory (free and standby)
+# minus the modified list (memory waiting to be written to disk, which Task Manager shows apart).
+# The performance class has the same names in every Windows language; if it is missing, fall back
+# to total minus available.
+function Get-UdpRamInUseGB {
+    $os = Get-CimInstance -ClassName Win32_OperatingSystem
+    $total = [double]$os.TotalVisibleMemorySize * 1KB
+    $memory = Get-CimInstance -ClassName Win32_PerfRawData_PerfOS_Memory -ErrorAction SilentlyContinue
+    if ($memory -and $memory.AvailableBytes) { $used = $total - [double]$memory.AvailableBytes - [double]$memory.ModifiedPageListBytes }
+    else { $used = $total - [double]$os.FreePhysicalMemory * 1KB }
+    return [math]::Round($used / 1GB, 2)
+}
+
+function Get-UdpMedian {
+    param([double[]]$Values)
+    $sorted = @($Values | Sort-Object)
+    if ($sorted.Count -eq 0) { return 0 }
+    $middle = [int][math]::Floor($sorted.Count / 2)
+    if ($sorted.Count % 2) { return $sorted[$middle] }
+    return ($sorted[$middle - 1] + $sorted[$middle]) / 2
+}
+
+# -RamGB: a RAM figure measured beforehand (the report window takes the median of the readings of
+# the last 30 seconds). Otherwise -RamSamples readings 2 seconds apart, and their median is used.
 function Get-UdpSnapshot {
+    param([double]$RamGB = -1, [int]$RamSamples = 1)
+    if ($RamGB -lt 0) {
+        $readings = @()
+        for ($i = 0; $i -lt [math]::Max(1, $RamSamples); $i++) {
+            if ($i -gt 0) { Start-Sleep -Seconds 2 }
+            $readings += Get-UdpRamInUseGB
+        }
+        $RamGB = Get-UdpMedian -Values $readings
+    }
     $os = Get-CimInstance -ClassName Win32_OperatingSystem
     $drive = Get-CimInstance -ClassName Win32_LogicalDisk -Filter "DeviceID='$env:SystemDrive'" -ErrorAction SilentlyContinue
     return [ordered]@{
         Taken           = (Get-Date).ToString('s')
         UptimeMinutes   = [int]((Get-Date) - $os.LastBootUpTime).TotalMinutes
         Processes       = @(Get-Process).Count
-        RamUsedGB       = [math]::Round(($os.TotalVisibleMemorySize - $os.FreePhysicalMemory) / 1MB, 2)
+        RamUsedGB       = [math]::Round($RamGB, 2)
         ServicesRunning = @(Get-Service -ErrorAction SilentlyContinue | Where-Object { $_.Status -eq 'Running' }).Count
         StartupEntries  = Get-UdpStartupEntryCount
         DesktopPrograms = Get-UdpDesktopProgramCount

@@ -4,6 +4,17 @@ All notable changes to Ultimate Debloat Pack are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.1.14] - 2026-12-04
+
+### Fixed
+
+- **The before/after report showed less RAM saved than the PC really saved.** Right after a debloat, Windows keeps working in the background for a few minutes (search index, antivirus scan of the changed files, finishing app removals) and that holds RAM, so the "after" figure was taken too early and was too high. UDP now waits until the processor has been calm for 30 seconds instead of 15, and uses the middle value of the RAM readings of those 30 seconds, so a short spike does not count.
+- RAM in use is now read the way Task Manager shows it (*In use*, without the modified list), so the report matches what you see there. The "before" figure is the middle value of 3 readings.
+
+### Added
+
+- **Measure again** button in the report: it reads the RAM for 30 seconds, measures everything again and saves a new report. Use it when Windows was still busy at the first measurement. It is also offered when you open the last report from the welcome page.
+
 ## [0.1.13] - 2026-11-13
 
 ### Fixed
@@ -140,7 +151,8 @@ Found during the first virtual machine test, planned for the next releases:
 - Edge removal can report "Failed" although Edge was removed: the result is checked before Edge's own uninstaller has finished.
 - Edge shortcuts (desktop, Start menu) stay behind after Edge removal and open an empty window.
 
-[Unreleased]: https://github.com/HamidDidNotEat/Ultimate-Debloat-Pack/compare/v0.1.13...HEAD
+[Unreleased]: https://github.com/HamidDidNotEat/Ultimate-Debloat-Pack/compare/v0.1.14...HEAD
+[0.1.14]: https://github.com/HamidDidNotEat/Ultimate-Debloat-Pack/compare/v0.1.13...v0.1.14
 [0.1.13]: https://github.com/HamidDidNotEat/Ultimate-Debloat-Pack/compare/v0.1.12...v0.1.13
 [0.1.12]: https://github.com/HamidDidNotEat/Ultimate-Debloat-Pack/compare/v0.1.11...v0.1.12
 [0.1.11]: https://github.com/HamidDidNotEat/Ultimate-Debloat-Pack/compare/v0.1.10...v0.1.11
