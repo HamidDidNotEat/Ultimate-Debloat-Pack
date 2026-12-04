@@ -141,7 +141,12 @@ Assert-Udp ((Format-UdpReportChange -Before 156 -After 126 -Decimals 0 -Unit '')
 Assert-Udp ((Format-UdpReportChange -Before 2.9 -After 2.3 -Decimals 1 -Unit ' GB') -eq '-0.6 GB (-21%)') 'Report change: less RAM'
 Assert-Udp ((Format-UdpReportChange -Before 40 -After 40 -Decimals 0 -Unit '') -eq 'no change') 'Report change: no change'
 Assert-Udp ((Format-UdpDate '2026-11-05T19:30:00') -eq '5 November 2026, 19:30') 'Dates are shown in English'
-$snapshot = Get-UdpSnapshot
+Assert-Udp ((Get-UdpMedian -Values @(3.1, 9.9, 2.8)) -eq 3.1 -and (Get-UdpMedian -Values @(2, 4, 3, 5)) -eq 3.5 -and (Get-UdpMedian -Values @()) -eq 0) 'Get-UdpMedian ignores a single spike'
+$ramInUse = Get-UdpRamInUseGB
+$ramTotal = (Get-CimInstance -ClassName Win32_OperatingSystem).TotalVisibleMemorySize / 1MB
+Assert-Udp ($ramInUse -gt 0 -and $ramInUse -lt $ramTotal) ("RAM in use is read like Task Manager ({0} GB of {1:N1} GB)" -f $ramInUse, $ramTotal)
+Assert-Udp ((Get-UdpSnapshot -RamGB 3.456).RamUsedGB -eq 3.46) 'Snapshot keeps a RAM figure measured beforehand'
+$snapshot = Get-UdpSnapshot -RamSamples 2
 Assert-Udp ($snapshot.Processes -gt 0 -and $snapshot.RamUsedGB -gt 0 -and $snapshot.DesktopPrograms -gt 0) "Snapshot measures this PC ($($snapshot.Processes) processes, $($snapshot.RamUsedGB) GB, $($snapshot.StartupEntries) startup entries, $($snapshot.StoreApps) Store apps)"
 $rows = @(Get-UdpReportRows -Before $snapshot -After $snapshot)
 Assert-Udp ($rows.Count -eq 7 -and @($rows | Where-Object { $_.Change -ne 'no change' }).Count -eq 0) 'Report rows compare every metric'

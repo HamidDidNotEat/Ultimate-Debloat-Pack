@@ -9,7 +9,7 @@ function New-UdpReportWindow {
 
     $window = Import-UdpXaml -Path (Join-Path $Context.Root 'ui\Report.xaml')
     $controls = @{}
-    foreach ($name in 'Logo', 'Subtitle', 'WaitPanel', 'WaitText', 'TableCard', 'Table', 'Notes', 'OpenFolderButton', 'CloseButton') {
+    foreach ($name in 'Logo', 'Subtitle', 'WaitPanel', 'WaitText', 'TableCard', 'Table', 'Notes', 'MeasureAgainButton', 'OpenFolderButton', 'CloseButton') {
         $controls[$name] = $window.FindName($name)
     }
 
@@ -31,8 +31,16 @@ function New-UdpReportWindow {
             Start-Process -FilePath explorer.exe -ArgumentList "`"$folder`""
         })
     $controls.CloseButton.Add_Click({ $script:UdpReport.Window.Close() })
+    $controls.MeasureAgainButton.Add_Click({ Start-UdpReportMeasureAgain })
 
-    $script:UdpReport = @{ Context = $Context; LastRun = $LastRun; Window = $window; Controls = $controls; Started = (Get-Date); Calm = 0; Timer = $null }
+    $timer = New-Object System.Windows.Threading.DispatcherTimer
+    $timer.Interval = [TimeSpan]::FromSeconds(5)
+    $timer.Add_Tick({ Update-UdpReportWait })
+
+    $script:UdpReport = @{
+        Context = $Context; LastRun = $LastRun; Window = $window; Controls = $controls; Started = (Get-Date); Calm = 0; Timer = $timer
+        Mode = 'wait'; RamSamples = (New-Object 'System.Collections.Generic.List[double]')
+    }
     return $window
 }
 
@@ -86,37 +94,68 @@ function Show-UdpReportTable {
         & $addCell $row.Change ($i + 1) 3 $false $color
     }
 
-    $c.Notes.Text = "Before: measured when UDP started, $($Before.UptimeMinutes) min after the PC was switched on. " +
-    "After: measured $($After.UptimeMinutes) min after the restart, once Windows had settled. " +
-    'The counts are exact. RAM in use depends on what is open and how long the PC has been on, so treat it as an estimate. ' +
-    'The report is saved in C:\ProgramData\UDP\reports.'
+    $c.Notes.Text = "Before: measured when you clicked Start, $($Before.UptimeMinutes) min after Windows started. " +
+    "After: measured $($After.UptimeMinutes) min after Windows started. " +
+    'The counts are exact. RAM in use is read the way Task Manager shows it, as the middle value of several readings, but it depends on what is open. ' +
+    'Right after the changes, Windows keeps working in the background for a while (search index, antivirus scan) and that holds RAM: if the PC was still busy, click Measure again in a few minutes. ' +
+    'Reports are saved in C:\ProgramData\UDP\reports.'
 }
 
-# Called every 5 seconds while waiting: measure once Windows has been up for 4 minutes and the
-# processor has been calm (below 25%) for 15 seconds, or after 10 minutes in any case.
+# Called every 5 seconds while measuring. RAM is read at every tick and the measurement uses the
+# median of the last 6 readings (30 seconds), so a short spike does not count.
+# 'wait' (after the restart): measure once Windows has been up for 4 minutes and the processor has
+# stayed below 25% for 30 seconds, or after 10 minutes in any case.
+# 'again' (Measure again button): measure after 30 seconds of readings.
 function Update-UdpReportWait {
     $r = $script:UdpReport
     $os = Get-CimInstance -ClassName Win32_OperatingSystem
     $uptime = ((Get-Date) - $os.LastBootUpTime).TotalMinutes
     $cpu = [int](Get-CimInstance -ClassName Win32_Processor | Measure-Object -Property LoadPercentage -Average).Average
+    try { $r.RamSamples.Add((Get-UdpRamInUseGB)) } catch { }
+    while ($r.RamSamples.Count -gt 6) { $r.RamSamples.RemoveAt(0) }
+
+    if ($r.Mode -eq 'again') {
+        $r.Controls.WaitText.Text = "Measuring again: reading RAM for 30 seconds (processor at $cpu%)..."
+        if ($r.RamSamples.Count -ge 6) { Complete-UdpReportMeasure }
+        return
+    }
+
     if ($uptime -ge 4 -and $cpu -lt 25) { $r.Calm++ } else { $r.Calm = 0 }
     $waited = ((Get-Date) - $r.Started).TotalMinutes
     $r.Controls.WaitText.Text = "Waiting for Windows to settle before measuring (processor at $cpu%, PC on for $([int]$uptime) min). This takes a few minutes at most."
+    if (($r.Calm -ge 6 -and $r.RamSamples.Count -ge 6) -or $waited -ge 10) { Complete-UdpReportMeasure }
+}
 
-    if ($r.Calm -ge 3 -or $waited -ge 10) {
-        $r.Timer.Stop()
-        $r.Controls.WaitText.Text = 'Measuring this PC...'
-        $r.Window.Dispatcher.Invoke([action] {}, [System.Windows.Threading.DispatcherPriority]::Render)
-        try {
-            $after = Get-UdpSnapshot
-            Save-UdpReport -LastRun $r.LastRun -After $after | Out-Null
-            Show-UdpReportTable -Before $r.LastRun.before -After $after
-        }
-        catch {
-            $r.Controls.WaitText.Text = "The measurement failed: $($_.Exception.Message)"
-            Write-UdpLog "Report measurement failed: $($_.Exception.Message)" -Level Error
-        }
+# Takes the "after" measurement, saves the report and shows the table.
+function Complete-UdpReportMeasure {
+    $r = $script:UdpReport
+    $r.Timer.Stop()
+    $r.Controls.WaitText.Text = 'Measuring this PC...'
+    $r.Window.Dispatcher.Invoke([action] {}, [System.Windows.Threading.DispatcherPriority]::Render)
+    try {
+        $ram = -1
+        if ($r.RamSamples.Count -gt 0) { $ram = Get-UdpMedian -Values $r.RamSamples.ToArray() }
+        $after = Get-UdpSnapshot -RamGB $ram
+        Save-UdpReport -LastRun $r.LastRun -After $after | Out-Null
+        Show-UdpReportTable -Before $r.LastRun.before -After $after
+        $r.Controls.MeasureAgainButton.Visibility = 'Visible'
+        $r.Controls.MeasureAgainButton.IsEnabled = $true
     }
+    catch {
+        $r.Controls.WaitText.Text = "The measurement failed: $($_.Exception.Message)"
+        Write-UdpLog "Report measurement failed: $($_.Exception.Message)" -Level Error
+    }
+}
+
+# Measure again: 30 seconds of RAM readings, then a new "after" measurement (saved as a new report).
+function Start-UdpReportMeasureAgain {
+    $r = $script:UdpReport
+    $r.Controls.MeasureAgainButton.IsEnabled = $false
+    $r.Controls.WaitPanel.Visibility = 'Visible'
+    $r.Controls.WaitText.Text = 'Measuring again: reading RAM for 30 seconds...'
+    $r.RamSamples.Clear()
+    $r.Mode = 'again'
+    $r.Timer.Start()
 }
 
 # -Measure: wait, measure and save (after the restart). Otherwise: show the saved report.
@@ -131,11 +170,7 @@ function Show-UdpReportWindow {
 
     if ($Measure) {
         $script:UdpReport.Controls.WaitText.Text = 'Waiting for Windows to settle before measuring...'
-        $timer = New-Object System.Windows.Threading.DispatcherTimer
-        $timer.Interval = [TimeSpan]::FromSeconds(5)
-        $timer.Add_Tick({ Update-UdpReportWait })
-        $script:UdpReport.Timer = $timer
-        $timer.Start()
+        $script:UdpReport.Timer.Start()
     }
     else {
         $before = $LastRun.before
@@ -145,7 +180,13 @@ function Show-UdpReportWindow {
             $before = $saved.before
             $after = $saved.after
         }
-        if ($before -and $after) { Show-UdpReportTable -Before $before -After $after }
+        if ($before -and $after) {
+            Show-UdpReportTable -Before $before -After $after
+            # Measuring again compares like with like only when this UDP version took the "before" measurement.
+            if ([string]$LastRun.version -eq [string]$Context.Config.project.version) {
+                $script:UdpReport.Controls.MeasureAgainButton.Visibility = 'Visible'
+            }
+        }
         else { $script:UdpReport.Controls.WaitText.Text = 'This run has no "after" measurement yet: it is taken after the next restart.' }
     }
 

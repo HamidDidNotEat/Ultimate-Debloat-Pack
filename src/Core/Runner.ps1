@@ -166,7 +166,7 @@ function Invoke-UdpRun {
     if (-not $Context.DryRun) {
         $sync.CurrentStep = 'Measuring this PC before any change'
         Write-UdpLog 'Measuring this PC before any change (for the before/after report)' -Level Info
-        try { $before = Get-UdpSnapshot }
+        try { $before = Get-UdpSnapshot -RamSamples 3 }
         catch { Write-UdpLog "Could not measure this PC: $($_.Exception.Message)" -Level Warning }
     }
 

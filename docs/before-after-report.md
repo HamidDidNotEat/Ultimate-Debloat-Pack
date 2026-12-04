@@ -7,17 +7,18 @@ UDP can show what a run changed on your PC. The option is on the summary page an
 1. **Before:** when you click Start, and before anything is changed, UDP measures the PC.
 2. **The run:** every step runs as usual. At the end, UDP keeps a copy of itself in `C:\ProgramData\UDP\app` and registers a one-time task, `\UDP\Before and after report`. The task runs at your next sign-in, with administrator rights and no prompt.
 3. **After the restart:** about a minute after you sign in, UDP opens a small "What changed" window. It removes the task straight away, so it only ever runs once.
-4. **Waiting:** UDP waits until Windows has settled: the PC has been on for at least 4 minutes and the processor has stayed below 25% for 15 seconds. After 10 minutes it measures anyway.
+4. **Waiting:** UDP waits until Windows has settled: the PC has been on for at least 4 minutes and the processor has stayed below 25% for 30 seconds. After 10 minutes it measures anyway. Meanwhile it reads the RAM in use every 5 seconds.
 5. **After:** UDP measures again, shows the comparison, and saves it in `C:\ProgramData\UDP\reports` as `report_<date>.json` and `report_<date>.txt`. Then it deletes its copy in `C:\ProgramData\UDP\app`.
+6. **Measure again:** right after a debloat, Windows keeps working in the background for a while (search index, antivirus scan of the changed files, finishing app removals), and that holds RAM. If the PC was still busy, click **Measure again** a few minutes later: UDP reads the RAM for 30 seconds, measures everything again and saves a new report.
 
-Later, the welcome page shows when UDP last ran and has a button to open that report again.
+Later, the welcome page shows when UDP last ran and has a button to open that report again. *Measure again* is offered there too, as long as the same UDP version took the "before" measurement.
 
 ## What is measured
 
 | Measurement | How |
 |-------------|-----|
 | Running processes | Number of processes |
-| RAM in use | Total memory minus free memory |
+| RAM in use | As Task Manager's *In use*: total memory minus available memory minus the modified list. It is the middle value (median) of several readings, so a short spike does not count: 3 readings before the run, the readings of the last 30 seconds after it |
 | Running services | Windows services in the *Running* state |
 | Startup entries | Values in the `Run` keys (machine and user) plus files in the Startup folders |
 | Desktop programs | Entries in *Settings > Apps* (uninstall entries that are not hidden components or updates) |
@@ -27,8 +28,8 @@ Later, the welcome page shows when UDP last ran and has a button to open that re
 ## How fair is the comparison?
 
 - **The counts are exact:** apps, programs, startup entries and services. They change only because of what was removed or switched off.
-- **RAM and processes depend on timing.** The "before" measurement is taken while UDP is running, at whatever point you started it. A PC that has been on for hours, with programs open, uses more RAM. The "after" measurement is taken right after a restart, once Windows has settled. The report shows how long the PC had been on each time, so treat the RAM figure as an estimate.
-- **For the fairest RAM comparison:** restart the PC, wait a few minutes without opening anything, then start UDP.
+- **RAM and processes depend on timing.** The "before" measurement is taken when you click Start, at whatever point you started UDP. A PC that has been on for hours, with programs open, uses more RAM. The "after" measurement is taken right after a restart, while Windows may still be busy with the changes, which makes the saving look smaller than it is. The report shows how long Windows had been running each time.
+- **For the fairest RAM comparison:** restart the PC, wait a few minutes without opening anything, then start UDP. After the run, if the first "after" figure looks high, use *Measure again* a few minutes later.
 
 ## Turning it off
 

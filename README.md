@@ -251,6 +251,7 @@ Planned for the next `v0.1.x` releases:
 - [x] Browser: make it the default for every web file and link type (v0.1.7)
 - [x] Before/after report after the restart (v0.1.8)
 - [x] Edge removal that works with Edge 120 and newer (v0.1.13)
+- [x] Report: RAM read like Task Manager, and a Measure again button (v0.1.14)
 
 See the [CHANGELOG](CHANGELOG.md) for what each release changed.
 
