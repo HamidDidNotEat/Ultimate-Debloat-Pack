@@ -78,6 +78,14 @@ if (-not ($isAdmin -and $isDesktop -and $isSta)) {
     exit 0
 }
 
+# Started from PowerShell 7, Windows PowerShell inherits PowerShell 7's module folders and can load
+# modules that do not work in it. Keep only the Windows PowerShell folders, as Win11Debloat's own
+# launcher does; the tools UDP starts inherit the cleaned list.
+$modulePaths = @($env:PSModulePath -split ';' | Where-Object { $_ -and $_ -like '*WindowsPowerShell*' })
+$systemModules = Join-Path $PSHOME 'Modules'
+if ($modulePaths -notcontains $systemModules) { $modulePaths += $systemModules }
+$env:PSModulePath = $modulePaths -join ';'
+
 # ---------------------------------------------------------------- 2. Load UDP
 foreach ($folder in 'src\Core', 'src\Steps', 'src\UI') {
     foreach ($file in (Get-ChildItem -Path (Join-Path $UdpRoot $folder) -Filter '*.ps1' | Sort-Object Name)) {
@@ -92,9 +100,8 @@ $context = @{
     Sync    = $null
     Config  = $null
     System  = $null
-    # Filled at start-up: the verified Win11Debloat release and its app list.
+    # Filled when the Win11Debloat step runs: the verified release.
     Win11DebloatRelease = $null
-    Win11DebloatCatalog = $null
 }
 
 try {
@@ -121,12 +128,6 @@ try {
     Write-UdpLog 'Checking this PC' -Level Info
     $context.System = Get-UdpSystemInfo
     foreach ($line in ((Format-UdpSystemInfo -System $context.System) -split "`r`n")) { Write-UdpLog $line -Level Detail }
-
-    # Win11Debloat's own app list, so the wizard can offer exactly the apps the version that runs knows.
-    if ($context.System.Internet) {
-        Write-UdpLog "Loading Win11Debloat's app list" -Level Info
-        $context.Win11DebloatCatalog = Get-UdpWin11DebloatCatalog -Context $context
-    }
 
     Show-UdpWizard -Context $context
 }

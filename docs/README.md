@@ -2,7 +2,7 @@
 
 | Page | What it covers |
 |------|----------------|
-| [Win11Debloat](win11debloat.md) | Recommended defaults vs custom mode, switches UDP never passes, undo |
+| [Win11Debloat](win11debloat.md) | Recommended settings vs its own window, switches UDP never passes, undo |
 | [O&O ShutUp10++](shutup10.md) | Using it in its own window, silent mode with your exported settings |
 | [Bulk Crap Uninstaller](bulk-crap-uninstaller.md) | Run once vs keep installed, what not to uninstall, the integrity exception |
 | [Alternative browser](browser.md) | Firefox, Chrome or Brave, extension policies, revert, default browser |

@@ -90,7 +90,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\UDP.ps1 -RevertBrowser
 
 | Step | Tool | What it does | Mode | Default |
 |:---:|------|--------------|------|:---:|
-| 1 | [Win11Debloat](https://github.com/Raphire/Win11Debloat) by Raphire | Removes preinstalled Store apps; turns off telemetry, ads, suggestions, Copilot, Recall and more | Silent: recommended defaults or your own choice | On |
+| 1 | [Win11Debloat](https://github.com/Raphire/Win11Debloat) by Raphire | Removes preinstalled Store apps; turns off telemetry, ads, suggestions, Copilot, Recall and more | Silent with its recommended settings, or its own window where you choose everything | On |
 | 2 | [O&O ShutUp10++](https://www.oo-software.com/en/shutup10) | One list of Windows privacy settings, each with a recommendation | You choose in its window, or silent with your exported settings | On |
 | 3 | [Bulk Crap Uninstaller](https://github.com/BCUninstaller/Bulk-Crap-Uninstaller) | Uninstalls desktop programs in bulk and cleans their leftovers | Interactive only: UDP never uninstalls anything by itself | On |
 | 4 | [Firefox](https://www.mozilla.org/firefox/), [Chrome](https://www.google.com/chrome/) or [Brave](https://brave.com/) | Installs a browser, optionally with uBlock Origin (Lite) and Privacy Badger | Silent, then you confirm the default browser | On |
@@ -213,7 +213,7 @@ Yes, with your own settings. O&O does not publish the file format, so UDP ships 
 
 ## Configuration
 
-[`config/tools.json`](config/tools.json) holds every external source: name, description, official URL, winget ID, expected signer, integrity method, license and homepage, plus the Win11Debloat option list and the browser extension IDs. Updating a link only requires editing this file. The Edge removal script is pinned to one gist revision: change `url`, `revision`, `revisionDate` and `sha256` together.
+[`config/tools.json`](config/tools.json) holds every external source: name, description, official URL, winget ID, expected signer, integrity method, license and homepage, plus the browser extension IDs. Updating a link only requires editing this file. The Edge removal script is pinned to one gist revision: change `url`, `revision`, `revisionDate` and `sha256` together.
 
 ## Development
 
@@ -252,6 +252,7 @@ Planned for the next `v0.1.x` releases:
 - [x] Before/after report after the restart (v0.1.8)
 - [x] Edge removal that works with Edge 120 and newer (v0.1.13)
 - [x] Report: RAM read like Task Manager, and a Measure again button (v0.1.14)
+- [x] Win11Debloat: every option in its own window, and a faster start (v0.1.15)
 
 See the [CHANGELOG](CHANGELOG.md) for what each release changed.
 

@@ -6,7 +6,7 @@ UDP always runs in this order. The order is fixed in `src/Steps/00-Catalog.ps1`,
 |---|------|------|
 | 0 | Checks (admin, Windows build, PowerShell 5.1, internet, winget, GPU, installed browsers) | automatic, read-only |
 | 1 | System Restore point | automatic |
-| 2 | Win11Debloat | silent |
+| 2 | Win11Debloat | silent, or its own window |
 | 3 | O&O ShutUp10++ | interactive (or silent with your exported file) |
 | 4 | Bulk Crap Uninstaller | interactive |
 | 5 | Alternative browser + extensions | silent, then you set the default browser in Settings |
