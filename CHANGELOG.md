@@ -4,6 +4,19 @@ All notable changes to Ultimate Debloat Pack are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.1.15] - 2026-12-04
+
+### Changed
+
+- **Win11Debloat can open in its own window.** On the Win11Debloat page, choose *Choose everything yourself in Win11Debloat's own window*: UDP shows a short guide, opens Win11Debloat's window and waits until you close it. You see every app and every setting, with Raphire's own descriptions, in your Windows language (Win11Debloat has 13 languages). UDP's own list only showed a selection of Win11Debloat's options.
+- *Recommended settings* stays the default and still runs by itself without a window. A box chooses whether it also removes Win11Debloat's recommended selection of apps.
+- **UDP starts faster.** It no longer downloads Win11Debloat at start-up to build its app list: Win11Debloat is downloaded when the run reaches its step.
+- UDP keeps only Windows PowerShell's own module folders, as Win11Debloat's own launcher does, so modules from PowerShell 7 cannot get in the way.
+
+### Removed
+
+- UDP's own list of Win11Debloat options and its app list. Both are in Win11Debloat's own window, complete and up to date.
+
 ## [0.1.14] - 2026-12-04
 
 ### Fixed
@@ -151,7 +164,8 @@ Found during the first virtual machine test, planned for the next releases:
 - Edge removal can report "Failed" although Edge was removed: the result is checked before Edge's own uninstaller has finished.
 - Edge shortcuts (desktop, Start menu) stay behind after Edge removal and open an empty window.
 
-[Unreleased]: https://github.com/HamidDidNotEat/Ultimate-Debloat-Pack/compare/v0.1.14...HEAD
+[Unreleased]: https://github.com/HamidDidNotEat/Ultimate-Debloat-Pack/compare/v0.1.15...HEAD
+[0.1.15]: https://github.com/HamidDidNotEat/Ultimate-Debloat-Pack/compare/v0.1.14...v0.1.15
 [0.1.14]: https://github.com/HamidDidNotEat/Ultimate-Debloat-Pack/compare/v0.1.13...v0.1.14
 [0.1.13]: https://github.com/HamidDidNotEat/Ultimate-Debloat-Pack/compare/v0.1.12...v0.1.13
 [0.1.12]: https://github.com/HamidDidNotEat/Ultimate-Debloat-Pack/compare/v0.1.11...v0.1.12
