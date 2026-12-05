@@ -270,6 +270,8 @@ Planned for the next `v0.1.x` releases:
 - [x] Report: RAM read like Task Manager, and a Measure again button (v0.1.14)
 - [x] Win11Debloat: every option in its own window, and a faster start (v0.1.15)
 - [x] Every tool in English, whatever the Windows language (v0.1.16)
+- [x] Timings in the log, so a slow step can be pinned down (v0.1.17)
+- [x] UDP shows itself at once, at the start and after the restart, and comes back in front when it needs you (v0.1.18)
 
 See the [CHANGELOG](CHANGELOG.md) for what each release changed.
 

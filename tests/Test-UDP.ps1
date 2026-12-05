@@ -217,6 +217,30 @@ $timingText = Get-UdpStartupTimingText -Timing $timing
 Assert-Udp ($timingText -eq "UDP's window appeared 4.5 s after start: PowerShell start 0.9 s, loading UDP 1.2 s, checking this PC 2.0 s, opening the window 0.4 s") "Start-up timing line splits the time UDP took to show its window ($timingText)"
 $timing.ProcessStart = $null
 Assert-Udp ((Get-UdpStartupTimingText -Timing $timing) -like "UDP's window appeared 3.6 s after start: loading UDP 1.2 s,*") 'Start-up timing line without PowerShell''s own start'
+$timing.Splash = $t0.AddSeconds(1.3)
+Assert-Udp ((Get-UdpStartupTimingText -Timing $timing) -like "UDP's window appeared 3.6 s after start (the 'UDP is starting' window after 0.4 s):*") 'Start-up timing line says when the starting window appeared'
+
+# Faster checks and readings.
+$wmiCpu = Get-CimInstance -ClassName Win32_Processor | Select-Object -First 1
+$wmiArchitecture = if ($wmiCpu.Architecture -eq 12) { 'arm64' } elseif ([Environment]::Is64BitOperatingSystem) { 'x64' } else { 'x86' }
+Assert-Udp ((Get-UdpArchitecture) -eq $wmiArchitecture) "Processor type from the registry matches WMI ($(Get-UdpArchitecture))"
+$cpuState = @{}
+$firstLoad = Get-UdpCpuLoad -State $cpuState
+Start-Sleep -Milliseconds 1200
+$secondLoad = Get-UdpCpuLoad -State $cpuState
+Assert-Udp ($null -eq $firstLoad -and $secondLoad -is [int] -and $secondLoad -ge 0 -and $secondLoad -le 100) "Processor load comes from two raw counter readings ($secondLoad%)"
+. (Join-Path $root 'src\UI\Splash.ps1')
+. (Join-Path $root 'src\UI\ReportWindow.ps1')
+$script:UdpReport = @{ Context = @{ Root = $root }; Sampler = $null; SeenCount = 0 }
+Start-UdpReportSampler
+$sampler = $script:UdpReport.Sampler
+$deadline = (Get-Date).AddSeconds(30)
+while ($sampler.Shared.Count -lt 1 -and -not $sampler.Shared.Error -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 200 }
+Assert-Udp ($sampler.Shared.Count -ge 1 -and $sampler.Shared.Ram -gt 0 -and $sampler.Shared.UptimeMinutes -gt 0) "The report reads RAM and uptime on a background thread ($($sampler.Shared.Ram) GB, up $([int]$sampler.Shared.UptimeMinutes) min$(if ($sampler.Shared.Error) { "; error: $($sampler.Shared.Error)" }))"
+Stop-UdpReportSampler
+Start-Sleep -Milliseconds 300
+Assert-Udp ($null -eq $script:UdpReport.Sampler -and $sampler.Shared.Stop) 'The report''s background readings stop'
+$script:UdpReport = $null
 
 # ------------------------------------------------------------------ seeing a tool's window
 # UI Automation needs a desktop session, so this is skipped in CI. A small "UDP self-test" window
@@ -250,6 +274,15 @@ $w.Add_Loaded({ [IO.File]::WriteAllText('SIGNAL', 'minimized'); $t.Start() })
     while (-not $seen -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 200; $seen = ((Test-UdpWindowShown -ProcessId $child.Id) -eq $true) }
     Assert-Udp $seen 'A tool window on screen is seen as opened'
     if (-not $child.WaitForExit(10000)) { $child.Kill() }
+
+    # The "UDP is starting" window (needs an STA thread, like UDP).
+    if ([System.Threading.Thread]::CurrentThread.ApartmentState -eq 'STA') {
+        $splashContext = @{ Splash = (Show-UdpSplash -Root $root -Text 'Self-test: starting...') }
+        Set-UdpSplashText -Splash $splashContext.Splash -Text 'Self-test: checking...'
+        $splashShown = $splashContext.Splash.IsVisible -and $splashContext.Splash.Tag.Text -eq 'Self-test: checking...'
+        Close-UdpSplash -Context $splashContext
+        Assert-Udp ($splashShown -and $null -eq $splashContext.Splash) 'The "UDP is starting" window shows, updates its text and closes'
+    }
 }
 else {
     Write-Host '  skip  window checks need a desktop session (not run in CI)' -ForegroundColor Yellow

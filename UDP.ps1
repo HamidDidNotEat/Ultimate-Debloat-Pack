@@ -96,7 +96,24 @@ if ([Environment]::CommandLine -like '*UDP.ps1*') {
     try { $UdpTiming.ProcessStart = (Get-Process -Id $PID).StartTime } catch { }
 }
 
-# ---------------------------------------------------------------- 2. Load UDP
+# ---------------------------------------------------------------- 2. Show that UDP is starting
+# The console is hidden, and loading UDP and checking the PC take a few seconds (longer on a new or
+# busy PC), so a small window says UDP is starting until its own window or the report appears.
+$UdpSplash = $null
+if (-not $RevertBrowserPolicies) {
+    try {
+        . (Join-Path $UdpRoot 'src\UI\Splash.ps1')
+        $splashText = 'Starting... checking this PC'
+        if ($Report) { $splashText = 'Preparing your before/after report...' }
+        $UdpSplash = Show-UdpSplash -Root $UdpRoot -Text $splashText
+        $UdpTiming.Splash = [DateTime]::Now
+    }
+    catch {
+        $UdpSplash = $null
+    }
+}
+
+# ---------------------------------------------------------------- 3. Load UDP
 foreach ($folder in 'src\Core', 'src\Steps', 'src\UI') {
     foreach ($file in (Get-ChildItem -Path (Join-Path $UdpRoot $folder) -Filter '*.ps1' | Sort-Object Name)) {
         . $file.FullName
@@ -112,6 +129,8 @@ $context = @{
     System  = $null
     # Filled when the Win11Debloat step runs: the verified release.
     Win11DebloatRelease = $null
+    # The "UDP is starting" window; closed when the wizard or the report window is first drawn.
+    Splash  = $UdpSplash
 }
 
 try {
@@ -142,9 +161,11 @@ try {
 
     $UdpTiming.Checked = [DateTime]::Now
     $context.Timing = $UdpTiming
+    Set-UdpSplashText -Splash $context.Splash -Text 'Opening UDP...'
     Show-UdpWizard -Context $context
 }
 catch {
+    if ($context.Splash) { try { $context.Splash.Close() } catch { } }
     $message = "UDP stopped because of an unexpected error:`r`n`r`n$($_.Exception.Message)"
     if ($context.LogFile) {
         Write-UdpLog ($_ | Out-String).Trim() -Level Error
@@ -154,6 +175,7 @@ catch {
     exit 1
 }
 finally {
+    if ($context.Splash) { try { $context.Splash.Close() } catch { } }
     if ($context.WorkDir -and (Test-Path -LiteralPath $context.WorkDir)) {
         Remove-Item -LiteralPath $context.WorkDir -Recurse -Force -ErrorAction SilentlyContinue
     }

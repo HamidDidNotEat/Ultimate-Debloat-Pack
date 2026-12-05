@@ -6,8 +6,8 @@ UDP can show what a run changed on your PC. The option is on the summary page an
 
 1. **Before:** when you click Start, and before anything is changed, UDP measures the PC.
 2. **The run:** every step runs as usual. At the end, UDP keeps a copy of itself in `C:\ProgramData\UDP\app` and registers a one-time task, `\UDP\Before and after report`. The task runs at your next sign-in, with administrator rights and no prompt.
-3. **After the restart:** about a minute after you sign in, UDP opens a small "What changed" window. It removes the task straight away, so it only ever runs once.
-4. **Waiting:** UDP waits until Windows has settled: the PC has been on for at least 4 minutes and the processor has stayed below 25% for 30 seconds. After 10 minutes it measures anyway. Meanwhile it reads the RAM in use every 5 seconds.
+3. **After the restart:** about 10 seconds after you sign in, UDP starts. A small "UDP is starting" window shows at once, then the "What changed" window. UDP removes the task straight away, so it only ever runs once.
+4. **Waiting:** UDP waits until Windows has settled: the PC has been on for at least 4 minutes and the processor has stayed below 25% for 30 seconds. After 10 minutes it measures anyway. Meanwhile it reads the processor load and the RAM in use every 5 seconds, in the background, so the window stays responsive even while Windows is busy.
 5. **After:** UDP measures again, shows the comparison, and saves it in `C:\ProgramData\UDP\reports` as `report_<date>.json` and `report_<date>.txt`. Then it deletes its copy in `C:\ProgramData\UDP\app`.
 6. **Measure again:** right after a debloat, Windows keeps working in the background for a while (search index, antivirus scan of the changed files, finishing app removals), and that holds RAM. If the PC was still busy, click **Measure again** a few minutes later: UDP reads the RAM for 30 seconds, measures everything again and saves a new report.
 
