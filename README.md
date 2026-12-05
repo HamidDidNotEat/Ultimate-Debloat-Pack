@@ -130,7 +130,7 @@ More in [docs/order-of-operations.md](docs/order-of-operations.md).
 | NVCleanstall | winget (official page fallback) | winget's hash, or signed by **TechPowerUp LLC** |
 | Autoruns | `download.sysinternals.com` (winget fallback) | Signed by **Microsoft Corporation** |
 
-- **Logs:** `%ProgramData%\UDP\logs\UDP_<date>_<time>.log`. Win11Debloat's own transcript goes to `%ProgramData%\UDP\logs\Win11Debloat`.
+- **Logs:** `%ProgramData%\UDP\logs\UDP_<date>_<time>.log`. They also say how long UDP took to show its window, how long each tool took to open and stayed open, and how long each silent tool ran. Win11Debloat's own transcript goes to `%ProgramData%\UDP\logs\Win11Debloat`.
 - **Temporary files:** downloads go to `%TEMP%\UDP\work`, which is deleted at the end.
 - **Safe to run again** after a Windows feature update. Steps skip what is already done.
 - **`%ProgramData%\UDP\state.json`:** remembers what UDP can undo (the browser policies it set) and your last run. Please do not delete it.

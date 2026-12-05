@@ -59,3 +59,31 @@ function Write-UdpLog {
         Write-Host $line
     }
 }
+
+# Durations in log lines, the same in every Windows language: "2.4 s", "37 s", "16 min 11 s".
+function Format-UdpDuration {
+    param([TimeSpan]$Duration)
+    $invariant = [System.Globalization.CultureInfo]::InvariantCulture
+    $seconds = $Duration.TotalSeconds
+    if ($seconds -lt 9.95) { return [string]::Format($invariant, '{0:0.0} s', $seconds) }
+    $whole = [int][math]::Round($seconds)
+    if ($whole -lt 60) { return "$whole s" }
+    return [string]::Format($invariant, '{0} min {1:00} s', [math]::Floor($whole / 60), $whole % 60)
+}
+
+# The log line written once UDP's window is first drawn: how long it took to appear, and where the
+# time went. $Timing holds the moments UDP.ps1 noted (ScriptStart, Loaded, Checked, Shown, and
+# ProcessStart when this PowerShell process was started to run UDP).
+function Get-UdpStartupTimingText {
+    param([Parameter(Mandatory)][hashtable]$Timing)
+    $parts = @()
+    $from = $Timing.ScriptStart
+    if ($Timing.ProcessStart -and $Timing.ProcessStart -le $Timing.ScriptStart) {
+        $parts += "PowerShell start $(Format-UdpDuration ($Timing.ScriptStart - $Timing.ProcessStart))"
+        $from = $Timing.ProcessStart
+    }
+    $parts += "loading UDP $(Format-UdpDuration ($Timing.Loaded - $Timing.ScriptStart))"
+    $parts += "checking this PC $(Format-UdpDuration ($Timing.Checked - $Timing.Loaded))"
+    $parts += "opening the window $(Format-UdpDuration ($Timing.Shown - $Timing.Checked))"
+    return "UDP's window appeared $(Format-UdpDuration ($Timing.Shown - $from)) after start: $($parts -join ', ')"
+}
