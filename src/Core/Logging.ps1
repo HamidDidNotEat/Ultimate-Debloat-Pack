@@ -28,6 +28,8 @@ function Write-UdpLog {
     )
 
     $ctx = $script:UdpLogContext
+    # The background preparation thread marks its lines, so they are not mistaken for the current step's.
+    if ($ctx -and $ctx.LogPrefix) { $Message = "$($ctx.LogPrefix)$Message" }
     $line = '{0} [{1}] {2}' -f (Get-Date -Format 'yyyy-MM-dd HH:mm:ss'), $Level.ToUpperInvariant(), $Message
 
     if ($ctx -and $ctx.LogFile) {

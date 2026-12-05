@@ -99,6 +99,10 @@ No. Each uninstall happens right away and cannot be undone by UDP. The restore p
 function Get-UdpBcuPortable {
     param([hashtable]$Context, $Tool)
 
+    # Prepared in the background while an earlier step ran (and checked again just now)?
+    $prepared = Get-UdpPreparedTool -Context $Context -Id 'bcu'
+    if ($prepared) { return $prepared }
+
     $release = Get-UdpGitHubLatestRelease -Repo $Tool.githubRelease.repo
     $asset = Get-UdpGitHubAsset -Release $release -Pattern $Tool.githubRelease.assetPattern
     $expected = Get-UdpGitHubAssetSha256 -Asset $asset

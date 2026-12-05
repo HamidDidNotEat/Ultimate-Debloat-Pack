@@ -17,6 +17,31 @@ function Get-UdpFileSha256 {
     }
 }
 
+# SHA256 of every file in a folder and its subfolders, keyed by relative path. Taken when a tool is
+# prepared ahead of time (see Prepare.ps1) and compared again right before it runs.
+function Get-UdpFolderManifest {
+    param([Parameter(Mandatory)][string]$Folder)
+    $base = [System.IO.Path]::GetFullPath($Folder).TrimEnd('\') + '\'
+    $manifest = @{}
+    foreach ($file in (Get-ChildItem -LiteralPath $Folder -Recurse -File -Force)) {
+        $manifest[$file.FullName.Substring($base.Length)] = Get-UdpFileSha256 -Path $file.FullName
+    }
+    return $manifest
+}
+
+# True when the folder holds exactly the files of the manifest, unchanged: none modified, removed
+# or added (an added DLL next to a program could be loaded by it).
+function Test-UdpFolderManifest {
+    param([Parameter(Mandatory)][string]$Folder, [Parameter(Mandatory)][hashtable]$Manifest)
+    if (-not (Test-Path -LiteralPath $Folder)) { return $false }
+    $current = Get-UdpFolderManifest -Folder $Folder
+    if ($current.Count -ne $Manifest.Count) { return $false }
+    foreach ($key in $Manifest.Keys) {
+        if ($current[$key] -ne $Manifest[$key]) { return $false }
+    }
+    return $true
+}
+
 function Test-UdpFileHash {
     param(
         [Parameter(Mandatory)][string]$Path,

@@ -4,6 +4,16 @@ All notable changes to Ultimate Debloat Pack are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.1.19] - 2026-12-05
+
+### Changed
+
+- **Less waiting between tools.** While a step runs (Win11Debloat, or you working in ShutUp10++), UDP now prepares the tools of the next steps in the background: it downloads and checks ShutUp10++ and Autoruns, and downloads, checks and unpacks Bulk Crap Uninstaller in *Run once* mode. When their step starts, they are usually ready. Before, each tool was downloaded and unpacked only when its step started (for BCU: 100 MB plus about 8 seconds of unpacking).
+  - Only work that changes nothing on the PC is done ahead: never a winget install or a setting.
+  - **Checked twice:** right before a prepared tool runs, UDP checks again that every file in its program folder is exactly as it was when it was verified (SHA256 of each file, and no file added). If anything changed, the step is skipped for safety.
+  - If a tool is still being prepared, its step waits for it; if preparing failed, the step gets the tool itself, as before.
+  - The background thread starts after the "before" measurement, so it does not count in the before/after report, and its log lines start with `[background]`.
+
 ## [0.1.18] - 2026-12-05
 
 ### Changed

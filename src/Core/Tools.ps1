@@ -10,6 +10,10 @@ function Get-UdpPortableTool {
         [Parameter(Mandatory)][string]$ExeName
     )
 
+    # Prepared in the background while an earlier step ran (and checked again just now)?
+    $prepared = Get-UdpPreparedTool -Context $Context -Id $ToolId
+    if ($prepared) { return $prepared }
+
     $tool = Get-UdpToolConfig -Context $Context -Id $ToolId
     $order = @('direct', 'winget')
     if ($tool.preferredSource -eq 'winget') { $order = @('winget', 'direct') }
