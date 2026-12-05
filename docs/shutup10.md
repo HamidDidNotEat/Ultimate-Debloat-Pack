@@ -17,7 +17,7 @@ ShutUp10++ shows Windows privacy, telemetry and app-permission settings as a lis
 
 ## Modes in UDP
 
-**GUI (default).** UDP shows a short guide, opens ShutUp10++, and continues automatically when you close it. Suggested use:
+**GUI (default).** UDP shows a short guide, opens ShutUp10++ in English, and continues automatically when you close it. Suggested use:
 1. *Actions > Apply only recommended settings*.
 2. Optionally review the yellow items one by one.
 3. If ShutUp10++ offers to create a restore point, you can decline: UDP already made one.
@@ -33,6 +33,10 @@ O&O does not publish the settings file format or the list of setting IDs. So UDP
 3. Use *File > Export settings* and save the file as `config\ooshutup10.cfg` in the UDP folder.
 
 The "Silent" option on the ShutUp10++ page then becomes available. If you start UDP with the one-liner, the file must be in your own fork of the repository, because the one-liner downloads the release from GitHub.
+
+## Language
+
+UDP starts ShutUp10++ with `/lang:en`, so it opens in English like UDP's guide, whatever the language of Windows. The switch comes from ShutUp10++'s own command-line help (`/lang:<code>`, with the example `OOSU10.exe MySettings.cfg /quiet /lang:en`). Without it, ShutUp10++ follows the Windows display language. You can change its language in its *View* menu.
 
 ## How to undo
 

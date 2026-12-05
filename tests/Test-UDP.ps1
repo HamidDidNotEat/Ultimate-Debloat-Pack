@@ -6,8 +6,9 @@
     Always: parses every .ps1 file, checks that source files are plain ASCII (Windows PowerShell 5.1
     reads files without a BOM as ANSI), validates config/tools.json, loads every XAML page and
     runs small unit checks.
-    -Online: also downloads the pinned UninstallEdge.ps1 and the latest Win11Debloat release to
-    check that UDP still understands them.
+    -Online: also downloads the pinned UninstallEdge.ps1, the latest Win11Debloat release, BCU's
+    settings code and Chromium's ApplicationLocaleValue policy definition to check that UDP still
+    understands them.
     -DryRunSteps: also runs every step in dry-run mode without the window (needs administrator
     rights because Win11Debloat -WhatIf does).
 
@@ -164,14 +165,48 @@ Assert-Udp (@($browsers | Where-Object { $_ -is [array] }).Count -eq 0) "Get-Udp
 $context.System = @{ Build = 26200; Architecture = 'x64'; Internet = $true; NvidiaGpu = $false; EdgeInstalled = $true; TarSupports7z = $true; InstalledBrowsers = @('Mozilla Firefox') }
 $defaults = Get-UdpWin11DebloatArguments -Context $context -Options @{ Mode = 'Defaults' }
 Assert-Udp (($defaults -contains '-RunDefaults') -and ($defaults -contains '-Silent') -and ($defaults -contains '-WhatIf')) 'Win11Debloat defaults: -Silent -RunDefaults (-WhatIf in dry run)'
+Assert-Udp (($defaults -join ' ') -match '-Language en-US') 'Win11Debloat defaults: in English (-Language en-US)'
 $lite = Get-UdpWin11DebloatArguments -Context $context -Options @{ Mode = 'Defaults'; RemoveDefaultApps = $false }
 Assert-Udp (($lite -contains '-RunDefaultsLite') -and ($lite -notcontains '-RunDefaults')) 'Win11Debloat defaults without the apps: -RunDefaultsLite'
 $own = @(Get-UdpWin11DebloatArguments -Context $context -Options @{ Mode = 'Window'; RemoveDefaultApps = $true })
-Assert-Udp (($own -join ' ') -eq '-WhatIf') "Win11Debloat's own window: no options, so it opens its window (-WhatIf only in a dry run)"
+Assert-Udp (($own -join ' ') -eq '-Language en-US -WhatIf') "Win11Debloat's own window: only control parameters (-Language, and -WhatIf in a dry run), so it opens its window"
+$fakeScript = Join-Path $workDir 'FakeWin11Debloat.ps1'
+[System.IO.File]::WriteAllText($fakeScript, "param([switch]`$Silent, [string]`$Language, [string]`$LogPath)`r`n")
+$selected = @(Select-UdpKnownWin11DebloatArguments -ScriptPath $fakeScript -Arguments @('-Silent', '-Removed', '-Language', 'en-US', '-OldOption', 'x', '-LogPath', 'C:\logs', '-WhatIf'))
+Assert-Udp (($selected -join ' ') -eq '-Silent -Language en-US -LogPath C:\logs -WhatIf') 'Win11Debloat options it does not know are dropped together with their value'
 $ownPlan = @(Get-UdpWin11DebloatPlan -Context $context -Options @{ Mode = 'Window' }) -join ' '
 Assert-Udp ($ownPlan -match 'own window' -and $ownPlan -notmatch '-RunDefaults') "Win11Debloat's own window: the plan says you choose there"
 $briefing = Get-UdpWin11DebloatBriefing
 Assert-Udp ($briefing -match 'Apply Changes' -and $briefing -match 'restore point' -and $briefing -match 'Edge') 'Win11Debloat guide covers Apply Changes, the restore point and Edge'
+
+# Every tool opens in English, like UDP and its guides.
+Assert-Udp ((@(Get-UdpShutUp10GuiArguments -Context $context) -join ' ') -eq '/lang:en') 'ShutUp10++ opens in English (/lang:en)'
+Assert-Udp ((@(Get-UdpShutUp10Plan -Context $context -Options @{ Mode = 'Gui' }) -join ' ') -match 'in English') 'ShutUp10++ plan says it opens in English'
+$bcuDir = Join-Path $workDir 'bcu'
+New-Item -ItemType Directory -Path (Join-Path $bcuDir 'win-x64') -Force | Out-Null
+[System.IO.File]::WriteAllText((Join-Path $bcuDir 'BCUninstaller.exe'), '')
+Assert-Udp ((Get-UdpBcuSettingsPath -ExePath (Join-Path $bcuDir 'win-x64\BCUninstaller.exe')) -eq (Join-Path $bcuDir 'BCUninstaller.settings')) 'BCU settings file sits next to its launcher, as BCU does'
+Assert-Udp ((Get-UdpBcuSettingsPath -ExePath (Join-Path $workDir 'flat\BCUninstaller.exe')) -eq (Join-Path $workDir 'flat\BCUninstaller.settings')) 'BCU settings file sits next to BCUninstaller.exe without a launcher'
+$bcuSettings = Join-Path $bcuDir 'BCUninstaller.settings'
+$bcuPrevious = Set-UdpBcuLanguage -SettingsPath $bcuSettings -Value 'en-US'
+$bcuXml = [xml][System.IO.File]::ReadAllText($bcuSettings)
+Assert-Udp ($bcuPrevious -eq '' -and $bcuXml.Settings.Language -eq 'en-US' -and $null -ne $bcuXml.SelectSingleNode('/Settings/MiscVersion')) 'BCU: a new settings file has Language en-US and the MiscVersion element BCU requires'
+[System.IO.File]::WriteAllText($bcuSettings, '<?xml version="1.0" encoding="utf-8"?><Settings><MiscVersion>6.3.0.0</MiscVersion><Language>fr-FR</Language><MiscUserId>42</MiscUserId></Settings>')
+$bcuPrevious = Set-UdpBcuLanguage -SettingsPath $bcuSettings -Value 'en-US'
+$bcuXml = [xml][System.IO.File]::ReadAllText($bcuSettings)
+Assert-Udp ($bcuPrevious -eq 'fr-FR' -and $bcuXml.Settings.Language -eq 'en-US' -and $bcuXml.Settings.MiscUserId -eq '42' -and $bcuXml.Settings.MiscVersion -eq '6.3.0.0') 'BCU: an existing settings file keeps its other settings'
+[System.IO.File]::WriteAllText($bcuSettings, 'not xml')
+[void](Set-UdpBcuLanguage -SettingsPath $bcuSettings -Value 'en-US')
+Assert-Udp (([xml][System.IO.File]::ReadAllText($bcuSettings)).Settings.Language -eq 'en-US') 'BCU: an unreadable settings file is replaced'
+foreach ($id in 'chrome', 'brave') {
+    $languagePolicy = $context.Config.tools.browser.browsers.$id.languagePolicy
+    Assert-Udp ($languagePolicy.key -like 'HKLM:\SOFTWARE\Policies\*\Recommended' -and $languagePolicy.valueName -eq 'ApplicationLocaleValue' -and $languagePolicy.value -eq 'en-US') "browser $($id): English as the recommended language"
+}
+$firefoxDirect = $context.Config.tools.browser.browsers.firefox
+Assert-Udp ($null -eq $firefoxDirect.languagePolicy -and $firefoxDirect.direct.url -like '*lang=en-US*') 'Firefox: the English build, no language policy needed'
+Assert-Udp ((@(Get-UdpBrowserPlan -Context $context -Options @{ Browser = 'chrome' }) -join ' ') -match 'Language: English') 'Chrome plan says it opens in English'
+$missingKeys = @(Get-UdpMissingRegistryKeys -Key 'HKCU:\Software\UDP-selftest-missing\A\B')
+Assert-Udp ($missingKeys.Count -eq 3 -and $missingKeys[0] -eq 'HKCU:\Software\UDP-selftest-missing\A\B' -and $missingKeys[2] -eq 'HKCU:\Software\UDP-selftest-missing') 'Registry keys UDP would create are listed deepest first'
 
 # ------------------------------------------------------------------ XAML
 Write-Host 'XAML'
@@ -217,15 +252,33 @@ if ($Online) {
     $errors = $null
     $ast = [System.Management.Automation.Language.Parser]::ParseFile($script.FullName, [ref]$tokens, [ref]$errors)
     $known = @($ast.ParamBlock.Parameters | ForEach-Object { $_.Name.VariablePath.UserPath })
-    foreach ($argument in @($tool.baseArguments) + '-RunDefaults', '-RunDefaultsLite', '-LogPath') {
+    foreach ($argument in @($tool.baseArguments) + '-RunDefaults', '-RunDefaultsLite', '-LogPath', $tool.language.argument) {
         Assert-Udp ($known -contains $argument.TrimStart('-')) "Win11Debloat $($release.tag_name) knows $argument"
     }
     # Win11Debloat opens its own window only when every option it gets is a "control" parameter.
     $scriptText = [System.IO.File]::ReadAllText($script.FullName)
     $controlLine = [regex]::Match($scriptText, '\$script:ControlParams\s*=\s*([^\r\n]+)').Groups[1].Value
     $controlParams = @([regex]::Matches($controlLine, "'([^']+)'") | ForEach-Object { $_.Groups[1].Value })
-    Assert-Udp ($controlParams -contains 'LogPath' -and $controlParams -contains 'WhatIf') "Win11Debloat $($release.tag_name) still opens its own window with -LogPath and -WhatIf"
+    Assert-Udp ($controlParams -contains 'Language' -and $controlParams -contains 'LogPath' -and $controlParams -contains 'WhatIf') "Win11Debloat $($release.tag_name) still opens its own window with -Language, -LogPath and -WhatIf"
     Assert-Udp ($scriptText -match 'Show-MainWindow') "Win11Debloat $($release.tag_name) still has its own window"
+    Assert-Udp (Test-Path -LiteralPath (Join-Path $script.DirectoryName "Config\Languages\$($tool.language.value)")) "Win11Debloat $($release.tag_name) has its $($tool.language.value) language files"
+
+    # BCU's settings file, as Set-UdpBcuLanguage writes it.
+    $bcuSource = "https://raw.githubusercontent.com/$($context.Config.tools.bcu.githubRelease.repo)/master/source/BulkCrapUninstaller"
+    $bcuSettingsFile = Join-Path $workDir 'Settings.settings'
+    $bcuProgramFile = Join-Path $workDir 'Program.cs'
+    Invoke-UdpDownload -Uri "$bcuSource/Properties/Settings.settings" -OutFile $bcuSettingsFile | Out-Null
+    Invoke-UdpDownload -Uri "$bcuSource/Program.cs" -OutFile $bcuProgramFile | Out-Null
+    $bcuSettingsText = [System.IO.File]::ReadAllText($bcuSettingsFile)
+    $bcuProgramText = [System.IO.File]::ReadAllText($bcuProgramFile)
+    Assert-Udp ($bcuSettingsText -match '<Setting Name="Language"[^>]*Roaming="true"') 'BCU still keeps Language at the top level of its settings file'
+    Assert-Udp ($bcuProgramText.Contains('Element("MiscVersion")') -and $bcuProgramText.Contains('exeName + ".settings"') -and $bcuProgramText.Contains('StartsWith("win-")')) 'BCU still reads BCUninstaller.settings next to its launcher and requires MiscVersion'
+
+    # Chrome and Brave: the language policy can still be set as recommended.
+    $localeFile = Join-Path $workDir 'ApplicationLocaleValue.yaml'
+    Invoke-UdpDownload -Uri 'https://raw.githubusercontent.com/chromium/chromium/main/components/policy/resources/templates/policy_definitions/Miscellaneous/ApplicationLocaleValue.yaml' -OutFile $localeFile | Out-Null
+    $localeText = [System.IO.File]::ReadAllText($localeFile)
+    Assert-Udp ($localeText -match 'can_be_recommended:\s*true' -and $localeText -match 'chrome\.win') 'Chromium policy ApplicationLocaleValue can still be set as recommended on Windows'
 }
 
 # ------------------------------------------------------------------ dry run of every step

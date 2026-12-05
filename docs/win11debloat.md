@@ -25,12 +25,12 @@ With **Also remove Win11Debloat's recommended selection of apps** ticked (the de
 
 | Choice | Arguments |
 |--------|-----------|
-| Recommended settings and apps | `-Silent -RunDefaults` |
-| Recommended settings, no app removal | `-Silent -RunDefaultsLite` |
+| Recommended settings and apps | `-Silent -RunDefaults -Language en-US` |
+| Recommended settings, no app removal | `-Silent -RunDefaultsLite -Language en-US` |
 
 ### Win11Debloat's own window
 
-UDP opens Win11Debloat's own window and waits until you close it. You see every app and every setting, with Raphire's descriptions, in your Windows language (Win11Debloat has 13 languages, French and Turkish among them). Before it opens, UDP shows a short guide:
+UDP opens Win11Debloat's own window and waits until you close it. You see every app and every setting, with Raphire's descriptions, in English like UDP's guide. Before it opens, UDP shows a short guide:
 
 1. On the first page, leave **Current User** selected, then click **Default Mode** to start from Win11Debloat's recommended choices, or **Custom Setup** to choose everything yourself.
 2. **App Removal:** tick the apps to remove. Leave Microsoft Edge alone: UDP's Edge removal step handles it.
@@ -39,7 +39,11 @@ UDP opens Win11Debloat's own window and waits until you close it. You see every 
 5. Click **Apply Changes** and wait until Win11Debloat shows *Changes Applied*.
 6. Close Win11Debloat's window. UDP then continues with the next step.
 
-How UDP starts it: `powershell.exe -WindowStyle Minimized -File Win11Debloat.ps1 -LogPath <log folder>`. Win11Debloat opens its window when it gets no option other than its *control* parameters (`-LogPath`, `-WhatIf`, `-Language` and a few others), and exits when the window is closed. Its console starts minimized, as Win11Debloat's own launcher does: it shows details while Win11Debloat works and closes with it.
+How UDP starts it: `powershell.exe -WindowStyle Minimized -File Win11Debloat.ps1 -Language en-US -LogPath <log folder>`. Win11Debloat opens its window when it gets no option other than its *control* parameters (`-Language`, `-LogPath`, `-WhatIf` and a few others), and exits when the window is closed. Its console starts minimized, as Win11Debloat's own launcher does: it shows details while Win11Debloat works and closes with it.
+
+## Language
+
+UDP passes `-Language en-US` in both modes, so Win11Debloat is in English like UDP and its guide, whatever the language of Windows. Without it, Win11Debloat follows the Windows display language (it has 13 languages). UDP does not change the language saved in Win11Debloat's own settings.
 
 ## Before it runs
 

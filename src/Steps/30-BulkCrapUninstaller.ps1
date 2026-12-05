@@ -3,6 +3,7 @@
 # "Run once": portable build from the official release, removed with the temp folder at the end.
 # "Keep it installed": installed with winget.
 # BCU binaries are not Authenticode-signed; see the "integrity" notes in config/tools.json.
+# BCU opens in English (its Language setting), like UDP's guide.
 
 function Test-UdpBcuAvailable {
     param([hashtable]$Context)
@@ -22,8 +23,51 @@ function Get-UdpBcuPlan {
     else {
         $lines += 'This Windows cannot extract the portable .7z archive, so BCU is installed with winget and uninstalled at the end'
     }
-    $lines += 'Show a short guide, then open BCU and wait until you close it'
+    $lines += 'Show a short guide, then open BCU in English and wait until you close it'
     return $lines
+}
+
+# BCU keeps its settings in BCUninstaller.settings next to BCUninstaller.exe, or next to its
+# launcher when the exe is one of the win-x64 / win-arm64 builds below it: the same rule as
+# Program.PrepareSettings in BCU's source.
+function Get-UdpBcuSettingsPath {
+    param([Parameter(Mandatory)][string]$ExePath, [string]$FileName = 'BCUninstaller.settings')
+    $folder = Split-Path -Parent $ExePath
+    $parent = Split-Path -Parent $folder
+    if ($parent -and (Split-Path -Leaf $folder) -clike 'win-*' -and (Test-Path -LiteralPath (Join-Path $parent 'BCUninstaller.exe'))) { $folder = $parent }
+    return (Join-Path $folder $FileName)
+}
+
+# Sets BCU's interface language in its settings file before BCU starts and returns the value it
+# replaces ('' if none). An existing file keeps every other setting. A missing file, or one BCU
+# would throw away itself (unreadable, or without MiscVersion), is replaced by a new file with an
+# empty MiscVersion, which BCU accepts.
+function Set-UdpBcuLanguage {
+    param([Parameter(Mandatory)][string]$SettingsPath, [string]$Setting = 'Language', [Parameter(Mandatory)][string]$Value)
+
+    $xml = $null
+    if (Test-Path -LiteralPath $SettingsPath) {
+        try {
+            $existing = New-Object System.Xml.XmlDocument
+            $existing.Load($SettingsPath)
+            if ($existing.SelectSingleNode('/Settings/MiscVersion')) { $xml = $existing }
+        }
+        catch { $xml = $null }
+    }
+    if (-not $xml) {
+        $xml = New-Object System.Xml.XmlDocument
+        [void]$xml.AppendChild($xml.CreateXmlDeclaration('1.0', 'utf-8', ''))
+        $root = $xml.AppendChild($xml.CreateElement('Settings'))
+        [void]$root.AppendChild($xml.CreateElement('MiscVersion'))
+    }
+
+    $previous = ''
+    $node = $xml.SelectSingleNode("/Settings/$Setting")
+    if ($node) { $previous = $node.InnerText }
+    else { $node = $xml.DocumentElement.AppendChild($xml.CreateElement($Setting)) }
+    $node.InnerText = $Value
+    $xml.Save($SettingsPath)
+    return $previous
 }
 
 function Get-UdpBcuBriefing {
@@ -139,7 +183,12 @@ function Invoke-UdpBcu {
         return New-UdpStepResult -Status Skipped -Message $_.Exception.Message
     }
 
+    $language = $tool.language
+    $settingsPath = $null
+    if ($language -and $exe) { $settingsPath = Get-UdpBcuSettingsPath -ExePath $exe -FileName $language.settingsFile }
+
     if ($Context.DryRun) {
+        if ($settingsPath) { Write-UdpLog "[dry run] would set $($language.setting) = $($language.value) in $settingsPath, so BCU opens in English" -Level DryRun }
         Write-UdpLog '[dry run] would show the BCU guide, open BCU and wait until it is closed' -Level DryRun
         return New-UdpStepResult -Status Success -Message 'Dry run: BCU not opened.'
     }
@@ -148,6 +197,17 @@ function Invoke-UdpBcu {
         (New-UdpButton 'launch' 'Open Bulk Crap Uninstaller' -Primary),
         (New-UdpButton 'skip' 'Skip this step'))
     if ($answer -ne 'launch') { return New-UdpStepResult -Status Skipped -Message 'Skipped by you.' }
+
+    if ($settingsPath) {
+        try {
+            $previous = Set-UdpBcuLanguage -SettingsPath $settingsPath -Setting $language.setting -Value $language.value
+            if ($previous -and $previous -ne $language.value) {
+                Write-UdpLog "BCU's language was '$previous'; set to English ($($language.value)) in $settingsPath. You can change it in BCU's settings." -Level Info
+            }
+            else { Write-UdpLog "BCU opens in English ($settingsPath)" -Level Detail }
+        }
+        catch { Write-UdpLog "Could not set BCU's language in $settingsPath ($($_.Exception.Message)); it opens in the Windows language." -Level Warning }
+    }
 
     Invoke-UdpInteractiveProcess -FilePath $exe -WorkingDirectory (Split-Path -Parent $exe) -WaitForProcessName $tool.processName | Out-Null
     return New-UdpStepResult -Status Success -Message 'BCU was opened and closed.'

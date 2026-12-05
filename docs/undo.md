@@ -20,7 +20,7 @@ If Windows does not start normally: boot into the recovery environment (hold Shi
 | O&O ShutUp10++ | Open ShutUp10++ and use *Actions > Undo all changes*. |
 | Bulk Crap Uninstaller | Reinstall the programs you removed. UDP cannot undo uninstalls. |
 | Browser | Uninstall it from *Settings > Apps*. |
-| Browser extension policies | Welcome page > **Revert browser policies created by UDP**, or `UDP.ps1 -RevertBrowserPolicies`. Only the entries UDP added are removed (see [browser.md](browser.md)). |
+| Browser extension and language policies | Welcome page > **Revert browser policies created by UDP**, or `UDP.ps1 -RevertBrowserPolicies`. Only the entries UDP added are removed (see [browser.md](browser.md)). |
 | Edge | Reinstall from [microsoft.com/edge](https://www.microsoft.com/edge). |
 | NVCleanstall / NVIDIA driver | Install the standard driver from [nvidia.com/drivers](https://www.nvidia.com/drivers). Uninstall NVCleanstall from *Settings > Apps*. |
 | Autoruns | Open Autoruns again and tick the entries you unticked. |
