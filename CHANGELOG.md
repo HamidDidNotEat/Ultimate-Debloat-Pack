@@ -4,6 +4,16 @@ All notable changes to Ultimate Debloat Pack are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.1.17] - 2026-12-05
+
+### Added
+
+- **The log now shows where the time goes.** Until now, a slow run could not be told apart from long work in the tools' windows.
+  - For each tool you work in (Win11Debloat's own window, ShutUp10++, Bulk Crap Uninstaller, NVCleanstall, Autoruns): how long it took to show its window, and how long it stayed open. If a tool shows no window after 30 seconds, the log says so.
+  - When UDP's own window appears: how long that took, split into PowerShell's start, loading UDP and checking the PC.
+  - For tools that run by themselves (Win11Debloat's recommended settings, winget installs, Edge removal): how long each one ran.
+  - UDP sees the windows through Windows UI Automation, which is part of .NET. Nothing is compiled at run time, and window titles are not written to the log.
+
 ## [0.1.16] - 2026-12-05
 
 ### Changed

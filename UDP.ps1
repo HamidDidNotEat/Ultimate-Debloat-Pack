@@ -36,6 +36,9 @@ param(
 $ErrorActionPreference = 'Continue'
 $ProgressPreference = 'SilentlyContinue'
 
+# For the log: how long UDP takes to show its window (written once the window is first drawn).
+$UdpTiming = @{ ScriptStart = [DateTime]::Now }
+
 $UdpScript = $PSCommandPath
 $UdpRoot = $PSScriptRoot
 $WindowsPowerShell = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
@@ -86,6 +89,13 @@ $systemModules = Join-Path $PSHOME 'Modules'
 if ($modulePaths -notcontains $systemModules) { $modulePaths += $systemModules }
 $env:PSModulePath = $modulePaths -join ';'
 
+# PowerShell's own start counts only when this process was started to run UDP (Get.ps1,
+# Run-UDP.bat, UDP's own restart as administrator, the report task), not when UDP.ps1 is run in a
+# console that was already open.
+if ([Environment]::CommandLine -like '*UDP.ps1*') {
+    try { $UdpTiming.ProcessStart = (Get-Process -Id $PID).StartTime } catch { }
+}
+
 # ---------------------------------------------------------------- 2. Load UDP
 foreach ($folder in 'src\Core', 'src\Steps', 'src\UI') {
     foreach ($file in (Get-ChildItem -Path (Join-Path $UdpRoot $folder) -Filter '*.ps1' | Sort-Object Name)) {
@@ -108,6 +118,7 @@ try {
     Initialize-UdpLog -Context $context
     Initialize-UdpNetwork
     $context.Config = Import-UdpConfig -Path (Join-Path $UdpRoot 'config\tools.json')
+    $UdpTiming.Loaded = [DateTime]::Now
     Write-UdpLog "UDP $($context.Config.project.version) started from $UdpRoot" -Level Step
 
     if ($RevertBrowserPolicies) {
@@ -129,6 +140,8 @@ try {
     $context.System = Get-UdpSystemInfo
     foreach ($line in ((Format-UdpSystemInfo -System $context.System) -split "`r`n")) { Write-UdpLog $line -Level Detail }
 
+    $UdpTiming.Checked = [DateTime]::Now
+    $context.Timing = $UdpTiming
     Show-UdpWizard -Context $context
 }
 catch {

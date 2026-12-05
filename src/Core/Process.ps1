@@ -1,6 +1,7 @@
 # Starting external programs. UDP runs them strictly one at a time:
 # - Invoke-UdpProcess: non-interactive tools, no visible window, output copied into the UDP log.
-# - Invoke-UdpInteractiveProcess: tools the user works with; UDP waits until they are closed.
+# - Invoke-UdpInteractiveProcess: tools the user works with; UDP waits until they are closed and
+#   logs how long each one took to show its window and how long it stayed open.
 
 # Quotes one command-line argument so the target program receives it unchanged.
 function Format-UdpArgument {
@@ -112,6 +113,7 @@ function Invoke-UdpProcess {
     $process = Start-Process @startParams
     # Reading Handle once makes ExitCode available after the process ends (known PowerShell quirk).
     $null = $process.Handle
+    $watch = [System.Diagnostics.Stopwatch]::StartNew()
 
     $readers = @(
         @{ Path = $outFile; Position = 0; Pending = '' },
@@ -127,7 +129,7 @@ function Invoke-UdpProcess {
     Remove-Item -LiteralPath $outFile, $errFile, $inFile -Force -ErrorAction SilentlyContinue
 
     $exitCode = $process.ExitCode
-    Write-UdpLog "$Label finished with exit code $exitCode" -Level Detail
+    Write-UdpLog "$Label finished with exit code $exitCode after $(Format-UdpDuration $watch.Elapsed)" -Level Detail
     return $exitCode
 }
 
@@ -143,6 +145,7 @@ function Invoke-UdpInteractiveProcess {
 
     $arguments = Join-UdpArguments -ArgumentList $ArgumentList
     Write-UdpLog "Starting: $FilePath $arguments" -Level Detail
+    $name = Split-Path -Leaf $FilePath
 
     $startParams = @{ FilePath = $FilePath; PassThru = $true; ErrorAction = 'Stop' }
     if ($arguments) { $startParams.ArgumentList = $arguments }
@@ -150,14 +153,76 @@ function Invoke-UdpInteractiveProcess {
 
     $process = Start-Process @startParams
     $null = $process.Handle
-    $process.WaitForExit()
+    $watch = [System.Diagnostics.Stopwatch]::StartNew()
 
+    # Until the tool shows a window, look twice a second, so the log says how long it took to open.
+    $shown = $false
+    $longWaitLogged = $false
+    while ($true) {
+        $others = @()
+        if ($WaitForProcessName) { $others = @(Get-Process -Name $WaitForProcessName -ErrorAction SilentlyContinue | ForEach-Object { $_.Id }) }
+        if ($process.HasExited -and $others.Count -eq 0) { break }
+        $seen = Test-UdpWindowShown -ProcessId (@($process.Id) + $others)
+        if ($null -eq $seen) {
+            Write-UdpLog "UDP cannot see the windows of $name here, so the log has no opening time for it." -Level Detail
+            break
+        }
+        if ($seen) {
+            $shown = $true
+            Write-UdpLog "$name showed its window after $(Format-UdpDuration $watch.Elapsed)" -Level Detail
+            break
+        }
+        if (-not $longWaitLogged -and $watch.Elapsed.TotalSeconds -ge 30) {
+            $longWaitLogged = $true
+            Write-UdpLog "$name has not shown a window after 30 seconds; UDP keeps waiting for it." -Level Info
+        }
+        Start-Sleep -Milliseconds 500
+    }
+
+    $process.WaitForExit()
     if ($WaitForProcessName) {
         while (Get-Process -Name $WaitForProcessName -ErrorAction SilentlyContinue) {
             Start-Sleep -Seconds 1
         }
     }
 
-    Write-UdpLog "$(Split-Path -Leaf $FilePath) was closed" -Level Detail
+    $open = Format-UdpDuration $watch.Elapsed
+    if ($shown) { Write-UdpLog "$name was closed; it was open for $open" -Level Detail }
+    else { Write-UdpLog "$name was closed after $open (no window was seen)" -Level Detail }
     return $process.ExitCode
+}
+
+# True when one of these processes shows a window a person can see: a top-level window on screen
+# (not hidden, not minimized, not empty) with a title, and not a console window. Uses Windows UI
+# Automation, which is part of .NET like WPF, so nothing is compiled at run time. Returns $null
+# when UI Automation cannot be used, so the caller stops asking.
+function Test-UdpWindowShown {
+    param([int[]]$ProcessId)
+    try {
+        Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+        $root = [System.Windows.Automation.AutomationElement]::RootElement
+        foreach ($id in @($ProcessId | Select-Object -Unique)) {
+            $condition = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ProcessIdProperty, $id)
+            foreach ($element in $root.FindAll([System.Windows.Automation.TreeScope]::Children, $condition)) {
+                try {
+                    $current = $element.Current
+                    if ($current.IsOffscreen -or -not $current.Name -or $current.ClassName -eq 'ConsoleWindowClass') { continue }
+                    $rect = $current.BoundingRectangle
+                    if ($rect.IsEmpty -or $rect.Width -le 0 -or $rect.Height -le 0) { continue }
+                    # UI Automation reports a minimized window as on screen; its window state says otherwise.
+                    $pattern = $null
+                    if ($element.TryGetCurrentPattern([System.Windows.Automation.WindowPattern]::Pattern, [ref]$pattern) -and
+                        $pattern.Current.WindowVisualState -eq [System.Windows.Automation.WindowVisualState]::Minimized) { continue }
+                    return $true
+                }
+                catch {
+                    # The window closed while it was being read.
+                }
+            }
+        }
+        return $false
+    }
+    catch {
+        return $null
+    }
 }

@@ -208,6 +208,53 @@ Assert-Udp ((@(Get-UdpBrowserPlan -Context $context -Options @{ Browser = 'chrom
 $missingKeys = @(Get-UdpMissingRegistryKeys -Key 'HKCU:\Software\UDP-selftest-missing\A\B')
 Assert-Udp ($missingKeys.Count -eq 3 -and $missingKeys[0] -eq 'HKCU:\Software\UDP-selftest-missing\A\B' -and $missingKeys[2] -eq 'HKCU:\Software\UDP-selftest-missing') 'Registry keys UDP would create are listed deepest first'
 
+# Timings in the log: how long UDP and each tool took to open.
+$durations = @(2.44, 37.4, 971, 59.6) | ForEach-Object { Format-UdpDuration ([TimeSpan]::FromSeconds($_)) }
+Assert-Udp (($durations -join ' | ') -eq '2.4 s | 37 s | 16 min 11 s | 1 min 00 s') "Durations in the log read like '2.4 s', '37 s', '16 min 11 s' ($($durations -join ' | '))"
+$t0 = Get-Date '2026-12-05T10:00:00'
+$timing = @{ ProcessStart = $t0; ScriptStart = $t0.AddSeconds(0.9); Loaded = $t0.AddSeconds(2.1); Checked = $t0.AddSeconds(4.1); Shown = $t0.AddSeconds(4.5) }
+$timingText = Get-UdpStartupTimingText -Timing $timing
+Assert-Udp ($timingText -eq "UDP's window appeared 4.5 s after start: PowerShell start 0.9 s, loading UDP 1.2 s, checking this PC 2.0 s, opening the window 0.4 s") "Start-up timing line splits the time UDP took to show its window ($timingText)"
+$timing.ProcessStart = $null
+Assert-Udp ((Get-UdpStartupTimingText -Timing $timing) -like "UDP's window appeared 3.6 s after start: loading UDP 1.2 s,*") 'Start-up timing line without PowerShell''s own start'
+
+# ------------------------------------------------------------------ seeing a tool's window
+# UI Automation needs a desktop session, so this is skipped in CI. A small "UDP self-test" window
+# opens minimized for 2 seconds, then normally for 2 seconds.
+Write-Host 'Tool windows'
+if ($env:CI -ne 'true' -and [Environment]::UserInteractive) {
+    $signal = Join-Path $workDir 'window-signal.txt'
+    $childScript = @'
+Add-Type -AssemblyName PresentationFramework
+$w = New-Object System.Windows.Window
+$w.Title = 'UDP self-test'; $w.Width = 320; $w.Height = 160; $w.WindowState = 'Minimized'
+$t = New-Object System.Windows.Threading.DispatcherTimer
+$t.Interval = [TimeSpan]::FromSeconds(2)
+$script:ticks = 0
+$t.Add_Tick({ $script:ticks++; if ($script:ticks -eq 1) { $w.WindowState = 'Normal'; [IO.File]::WriteAllText('SIGNAL', 'normal') } else { $w.Close() } })
+$w.Add_Loaded({ [IO.File]::WriteAllText('SIGNAL', 'minimized'); $t.Start() })
+[void]$w.ShowDialog()
+'@.Replace('SIGNAL', $signal.Replace("'", "''"))
+    $encoded = [Convert]::ToBase64String([System.Text.Encoding]::Unicode.GetBytes($childScript))
+    $child = Start-Process -FilePath (Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe') -ArgumentList "-NoProfile -WindowStyle Hidden -EncodedCommand $encoded" -PassThru
+    function Get-UdpTestSignal { try { [System.IO.File]::ReadAllText($signal) } catch { '' } }
+    $deadline = (Get-Date).AddSeconds(20)
+    while ((Get-UdpTestSignal) -ne 'minimized' -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 100 }
+    Start-Sleep -Milliseconds 500
+    Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+    $childCondition = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ProcessIdProperty, $child.Id)
+    $childWindows = [System.Windows.Automation.AutomationElement]::RootElement.FindAll([System.Windows.Automation.TreeScope]::Children, $childCondition).Count
+    Assert-Udp ((Get-UdpTestSignal) -eq 'minimized' -and $childWindows -ge 1 -and (Test-UdpWindowShown -ProcessId $child.Id) -eq $false) 'A minimized tool window does not count as opened'
+    $seen = $false
+    $deadline = (Get-Date).AddSeconds(10)
+    while (-not $seen -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 200; $seen = ((Test-UdpWindowShown -ProcessId $child.Id) -eq $true) }
+    Assert-Udp $seen 'A tool window on screen is seen as opened'
+    if (-not $child.WaitForExit(10000)) { $child.Kill() }
+}
+else {
+    Write-Host '  skip  window checks need a desktop session (not run in CI)' -ForegroundColor Yellow
+}
+
 # ------------------------------------------------------------------ XAML
 Write-Host 'XAML'
 if ($PSVersionTable.PSEdition -eq 'Desktop' -and [System.Threading.Thread]::CurrentThread.ApartmentState -eq 'STA') {

@@ -850,6 +850,15 @@ function Initialize-UdpWizard {
             if ($w.Context.Sync.Request) { Complete-UdpRequest -Answer 'abort' }
         })
 
+    # Once, when the window is first drawn: how long UDP took to show it (moments noted by UDP.ps1).
+    $window.Add_ContentRendered({
+            $timing = $script:Wizard.Context.Timing
+            if ($timing -and -not $timing.Shown) {
+                $timing.Shown = [DateTime]::Now
+                Write-UdpLog (Get-UdpStartupTimingText -Timing $timing) -Level Detail
+            }
+        })
+
     Show-UdpPage -Index 0
     return $window
 }
