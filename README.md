@@ -82,6 +82,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\UDP.ps1 -RevertBrowser
 - **Safety net first.** A System Restore point is created before any change. A failed step never crashes the run: UDP asks whether to continue or stop.
 - **Dry run.** See exactly what would happen, without changing anything.
 - **One window at a time.** Silent tools run hidden with their output in UDP's log panel. Interactive tools get a short guide first, and UDP continues by itself when you close them.
+- **Ready when you are.** While you work in one tool, the next ones are downloaded and checked in the background, then checked again right before they run.
 - **One restart.** The tools' own restart prompts are suppressed; you restart once at the end.
 - **One language.** UDP and every tool it opens are in English, whatever the language of Windows, so the guides match what you see.
 - **Before/after report.** UDP measures the PC when it starts and once more after the restart, then shows what changed: processes, RAM, services, startup entries, programs, apps and disk space.
@@ -272,6 +273,7 @@ Planned for the next `v0.1.x` releases:
 - [x] Every tool in English, whatever the Windows language (v0.1.16)
 - [x] Timings in the log, so a slow step can be pinned down (v0.1.17)
 - [x] UDP shows itself at once, at the start and after the restart, and comes back in front when it needs you (v0.1.18)
+- [x] The next tools are prepared in the background while you work in the current one (v0.1.19)
 
 See the [CHANGELOG](CHANGELOG.md) for what each release changed.
 

@@ -172,6 +172,11 @@ function Invoke-UdpRun {
         catch { Write-UdpLog "Could not measure this PC: $($_.Exception.Message)" -Level Warning }
     }
 
+    # Prepare the downloadable tools of later steps in the background. Started after the "before"
+    # measurement, so the extra thread does not count in it.
+    try { Start-UdpPreparation -Context $Context -Selection $Selection -Plan $plan }
+    catch { Write-UdpLog "Preparing tools ahead is not available: $($_.Exception.Message)" -Level Detail }
+
     # 1. Restore point
     Set-UdpStepState -Context $Context -Id 'restorepoint' -Status 'Running'
     $sync.CurrentStep = 'System Restore point'
@@ -256,6 +261,7 @@ function Invoke-UdpRun {
 
     # 4. Cleanup
     $sync.CurrentStep = 'Cleaning up'
+    Stop-UdpPreparation -Context $Context
     Invoke-UdpCleanup -Context $Context
     $sync.CurrentStep = 'Done'
     $sync.Progress = 100
@@ -295,6 +301,7 @@ function Start-UdpRunner {
             Write-UdpLog "Unexpected error, the run stopped: $($Context.Sync.FatalError)" -Level Error
         }
         finally {
+            try { Stop-UdpPreparation -Context $Context } catch { }
             $Context.Sync.Finished = $true
         }
     }

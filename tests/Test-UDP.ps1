@@ -242,6 +242,46 @@ Start-Sleep -Milliseconds 300
 Assert-Udp ($null -eq $script:UdpReport.Sampler -and $sampler.Shared.Stop) 'The report''s background readings stop'
 $script:UdpReport = $null
 
+# Tools prepared ahead of time: folder fingerprints and how a step uses a prepared copy.
+$prepDir = Join-Path $workDir 'prepared\tool'
+New-Item -ItemType Directory -Path (Join-Path $prepDir 'sub') -Force | Out-Null
+[System.IO.File]::WriteAllText((Join-Path $prepDir 'tool.exe'), 'program')
+[System.IO.File]::WriteAllText((Join-Path $prepDir 'sub\data.bin'), 'data')
+$prepManifest = Get-UdpFolderManifest -Folder $prepDir
+Assert-Udp ($prepManifest.Count -eq 2 -and $prepManifest.ContainsKey('sub\data.bin') -and (Test-UdpFolderManifest -Folder $prepDir -Manifest $prepManifest)) 'Folder fingerprint covers every file and matches an unchanged folder'
+[System.IO.File]::WriteAllText((Join-Path $prepDir 'version.dll'), 'planted')
+$plantedSeen = -not (Test-UdpFolderManifest -Folder $prepDir -Manifest $prepManifest)
+Remove-Item -LiteralPath (Join-Path $prepDir 'version.dll')
+[System.IO.File]::WriteAllText((Join-Path $prepDir 'tool.exe'), 'changed')
+$changeSeen = -not (Test-UdpFolderManifest -Folder $prepDir -Manifest $prepManifest)
+Assert-Udp ($plantedSeen -and $changeSeen) 'Folder fingerprint catches an added DLL and a changed file'
+[System.IO.File]::WriteAllText((Join-Path $prepDir 'tool.exe'), 'program')
+
+$prepSelection = @{ shutup10 = @{ Enabled = $true; Mode = 'Gui' }; bcu = @{ Enabled = $true; Mode = 'RunOnce' }; autoruns = @{ Enabled = $true } }
+$prepPlan = @(@{ Id = 'win11debloat' }, @{ Id = 'shutup10' }, @{ Id = 'bcu' }, @{ Id = 'browser' }, @{ Id = 'autoruns' })
+$prepItems = @(Get-UdpPreparationItems -Context $context -Selection $prepSelection -Plan $prepPlan)
+Assert-Udp ((($prepItems | ForEach-Object { $_.Id }) -join ',') -eq 'shutup10,bcu,autoruns') 'Prepared ahead: ShutUp10++, BCU and Autoruns, in run order'
+$prepSelection.bcu.Mode = 'Install'
+Assert-Udp ((@(Get-UdpPreparationItems -Context $context -Selection $prepSelection -Plan $prepPlan) | ForEach-Object { $_.Id }) -notcontains 'bcu') 'BCU kept installed (winget) is not prepared ahead'
+Assert-Udp (@(Get-UdpPreparationItems -Context $context -Selection $prepSelection -Plan @(@{ Id = 'browser' }, @{ Id = 'nvcleanstall' })).Count -eq 0) 'Nothing that installs with winget is prepared ahead'
+
+function New-UdpTestPreparation([string]$Status, [bool]$Security = $false) {
+    $entry = [hashtable]::Synchronized(@{ Name = 'Test tool'; Status = $Status; Path = (Join-Path $prepDir 'tool.exe'); Folder = $prepDir; Manifest = $prepManifest; Error = 'test failure'; Security = $Security })
+    return @{ Sync = @{ Aborted = $false }; Preparation = [hashtable]::Synchronized(@{ Lock = (New-Object object); Stop = $false; Runner = $null; Items = [hashtable]::Synchronized(@{ test = $entry }) }) }
+}
+Assert-Udp ((Get-UdpPreparedTool -Context (New-UdpTestPreparation 'Ready') -Id 'test') -eq (Join-Path $prepDir 'tool.exe')) 'A step uses a prepared tool whose files are unchanged'
+$pendingContext = New-UdpTestPreparation 'Pending'
+Assert-Udp ($null -eq (Get-UdpPreparedTool -Context $pendingContext -Id 'test') -and $pendingContext.Preparation.Items.test.Status -eq 'Taken') 'A tool not started in the background yet is fetched by its step'
+Assert-Udp ($null -eq (Get-UdpPreparedTool -Context (New-UdpTestPreparation 'Failed') -Id 'test')) 'A step fetches its tool itself when preparing it failed'
+$failedCheck = $false
+try { [void](Get-UdpPreparedTool -Context (New-UdpTestPreparation 'Failed' $true) -Id 'test') } catch [System.Security.SecurityException] { $failedCheck = $true }
+Assert-Udp $failedCheck 'A failed integrity check while preparing skips the step'
+[System.IO.File]::WriteAllText((Join-Path $prepDir 'tool.exe'), 'tampered')
+$tamperCaught = $false
+try { [void](Get-UdpPreparedTool -Context (New-UdpTestPreparation 'Ready') -Id 'test') } catch [System.Security.SecurityException] { $tamperCaught = $true }
+Assert-Udp $tamperCaught 'A prepared tool changed after its check is refused'
+Assert-Udp ($null -eq (Get-UdpPreparedTool -Context @{ Sync = @{} } -Id 'shutup10')) 'Without background preparation, steps fetch their tools as before'
+
 # ------------------------------------------------------------------ seeing a tool's window
 # UI Automation needs a desktop session, so this is skipped in CI. A small "UDP self-test" window
 # opens minimized for 2 seconds, then normally for 2 seconds.
