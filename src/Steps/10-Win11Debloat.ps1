@@ -4,8 +4,9 @@
 #   -RunDefaultsLite to keep the apps), its output copied into UDP's log;
 # - Window: opens Win11Debloat's own window, where the user chooses every app and setting, and
 #   waits until it is closed. Win11Debloat opens its window when it gets no options other than its
-#   "control" parameters (-LogPath and -WhatIf are among them) and follows the Windows display
-#   language (13 languages).
+#   "control" parameters (-Language, -LogPath and -WhatIf are among them).
+# Both modes pass -Language en-US: UDP and its guide are in English, and without it Win11Debloat
+# follows the Windows display language.
 # UDP never passes -ForceRemoveEdge (Edge is handled by the Edge removal step) and never passes
 # -CreateRestorePoint (UDP has already created one).
 
@@ -66,6 +67,8 @@ function Get-UdpWin11DebloatArguments {
         if ($Options.RemoveDefaultApps -eq $false) { $arguments += '-RunDefaultsLite' }
         else { $arguments += '-RunDefaults' }
     }
+    # English, like UDP and its guide. A control parameter: the own-window mode still opens its window.
+    if ($tool.language) { $arguments += @($tool.language.argument, $tool.language.value) }
     if ($Context.DryRun) { $arguments += '-WhatIf' }
     return $arguments
 }
@@ -76,7 +79,7 @@ function Get-UdpWin11DebloatPlan {
     $download = 'Download the latest release from github.com/Raphire/Win11Debloat and check it against its SHA256SUMS'
     if ($Options.Mode -eq 'Window') {
         return @(
-            'Settings and apps: you choose them in Win11Debloat''s own window, in your Windows language',
+            'Settings and apps: you choose them in Win11Debloat''s own window, in English',
             $download,
             'Show a short guide, then open Win11Debloat''s window and wait until you close it'
         )
@@ -96,7 +99,7 @@ function Get-UdpWin11DebloatPlan {
 function Get-UdpWin11DebloatBriefing {
     return @'
 ## What you will see
-Win11Debloat's own window, in your Windows language. It guides you through three pages: App Removal, System Tweaks and Deployment Settings. Point at an app or a setting to see what it does. A minimized PowerShell window also appears in the taskbar: it is Win11Debloat's console, which shows details while it works. Leave it open; it closes with Win11Debloat.
+Win11Debloat's own window, in English like this guide. It guides you through three pages: App Removal, System Tweaks and Deployment Settings. Point at an app or a setting to see what it does. A minimized PowerShell window also appears in the taskbar: it is Win11Debloat's console, which shows details while it works. Leave it open; it closes with Win11Debloat.
 
 ## Step by step
 1. On the first page, leave "Current User" selected, then click "Default Mode" to start from Win11Debloat's recommended choices, or "Custom Setup" to choose everything yourself.
@@ -113,8 +116,9 @@ No. Nothing changes until you click "Apply Changes". If you close the window wit
 '@
 }
 
-# Keeps only switches that the downloaded Win11Debloat.ps1 really declares, so a renamed option
-# in a future Win11Debloat release is dropped with a warning instead of breaking the run.
+# Keeps only options that the downloaded Win11Debloat.ps1 really declares, so a renamed option
+# in a future Win11Debloat release is dropped with a warning instead of breaking the run. The value
+# that follows an option (-Language en-US, -LogPath <folder>) is kept or dropped with it.
 function Select-UdpKnownWin11DebloatArguments {
     param([string]$ScriptPath, [string[]]$Arguments)
 
@@ -127,9 +131,15 @@ function Select-UdpKnownWin11DebloatArguments {
     $known += 'WhatIf'
 
     $kept = @()
+    $skipping = $false
     foreach ($argument in $Arguments) {
+        if (-not $argument.StartsWith('-')) {
+            if (-not $skipping) { $kept += $argument }
+            continue
+        }
         $name = $argument.TrimStart('-')
-        if ($argument.StartsWith('-') -and $known -notcontains $name) {
+        $skipping = $known -notcontains $name
+        if ($skipping) {
             Write-UdpLog "Win11Debloat does not know -$name any more; this option is skipped." -Level Warning
             continue
         }
@@ -148,14 +158,13 @@ function Invoke-UdpWin11Debloat {
         return New-UdpStepResult -Status Skipped -Message $_.Exception.Message
     }
 
-    # @() keeps a list of one argument (such as -WhatIf alone) a list, so the next += adds items.
-    $arguments = @(Get-UdpWin11DebloatArguments -Context $Context -Options $Options)
-    $arguments = @(Select-UdpKnownWin11DebloatArguments -ScriptPath $release.Script -Arguments $arguments)
-
     # Win11Debloat writes its own transcript; keep it next to the UDP logs.
     $logFolder = Join-Path $Context.LogDir 'Win11Debloat'
     if (-not (Test-Path -LiteralPath $logFolder)) { New-Item -ItemType Directory -Path $logFolder -Force | Out-Null }
-    $arguments += @('-LogPath', $logFolder)
+
+    # @() keeps a list of one argument a list, so += adds items instead of joining text.
+    $arguments = @(Get-UdpWin11DebloatArguments -Context $Context -Options $Options) + @('-LogPath', $logFolder)
+    $arguments = @(Select-UdpKnownWin11DebloatArguments -ScriptPath $release.Script -Arguments $arguments)
     $powershell = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
 
     if ($Options.Mode -eq 'Window') {

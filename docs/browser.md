@@ -54,6 +54,14 @@ Any policy under `HKLM\SOFTWARE\Policies` makes the browser say it is managed. I
 - **Before writing:** UDP reads the current `ExtensionSettings` value and adds only its own extension IDs. An extension that an existing policy already configures is left unchanged.
 - **Recorded:** every ID UDP adds is written to `%ProgramData%\UDP\state.json`.
 
+## Language: English, like UDP
+
+UDP and its guides are in English, so the browser is too, whatever the language of Windows:
+
+- **Firefox:** nothing to set. winget's `Mozilla.Firefox` package and the direct download (`lang=en-US`) are the English (en-US) build. If Firefox was already installed in another language, UDP leaves it as it is.
+- **Chrome and Brave:** UDP sets the Chromium policy **`ApplicationLocaleValue`** (*Application locale*) to `en-US` as a **recommended** policy: `HKLM\SOFTWARE\Policies\Google\Chrome\Recommended` or `HKLM\SOFTWARE\Policies\BraveSoftware\Brave\Recommended` ([Google documentation](https://chromeenterprise.google/policies/#ApplicationLocaleValue)). Recommended means it is only the starting choice: the browser opens in English, and you can still choose another language in its settings. A language you already chose in the browser stays.
+- **Existing policies:** if an administrator or another tool already set this value, UDP leaves it alone.
+
 ## Taskbar: Edge replaced by the new browser
 
 With *Replace Edge with this browser on the taskbar* ticked (the default), UDP sets the **taskbar layout policy** built into Windows, the method [Microsoft documents for organisations](https://learn.microsoft.com/windows/configuration/taskbar/pinned-apps):
@@ -86,6 +94,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\UDP.ps1 -RevertBrowser
 
 The revert:
 - removes only the extension IDs listed in `state.json`
+- removes the `ApplicationLocaleValue` value UDP set for Chrome or Brave, and the keys UDP created for it if they are empty
 - removes the taskbar layout policy values UDP set, and its `TaskbarLayout.xml` (your current pins stay as they are)
 - removes the default associations policy value UDP set, and its `DefaultAssociations.xml` (your current default apps stay as they are)
 - deletes the `ExtensionSettings` value only if UDP created it and it is now empty

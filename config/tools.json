@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "project": {
     "name": "UDP (Ultimate Debloat Pack)",
-    "version": "0.1.15",
+    "version": "0.1.16",
     "repository": "HamidDidNotEat/Ultimate-Debloat-Pack",
     "website": "https://hamiddidnoteat.github.io/",
     "startCommand": "irm https://hamiddidnoteat.github.io/udp | iex",
@@ -30,7 +30,12 @@
       },
       "entryScript": "Win11Debloat.ps1",
       "baseArguments": [ "-Silent" ],
-      "windowModeNotes": "In the 'own window' mode UDP starts Win11Debloat.ps1 with only -LogPath (and -WhatIf in a dry run). With no other option Win11Debloat opens its own window, in the Windows display language, and exits when it is closed."
+      "language": {
+        "argument": "-Language",
+        "value": "en-US",
+        "notes": "UDP and its guides are in English, so Win11Debloat is started in English too. Without -Language it follows the Windows display language. -Language is one of its control parameters, so it still opens its own window."
+      },
+      "windowModeNotes": "In the 'own window' mode UDP starts Win11Debloat.ps1 with only -Language and -LogPath (and -WhatIf in a dry run). With only these control parameters Win11Debloat opens its own window, and exits when it is closed."
     },
     "shutup10": {
       "name": "O&O ShutUp10++",
@@ -51,6 +56,10 @@
         "expectedSigner": "O&O Software GmbH"
       },
       "exeName": "OOSU10.exe",
+      "language": {
+        "argument": "/lang:en",
+        "notes": "From ShutUp10++'s own command-line help: /lang:<code> sets its language (its example: OOSU10.exe MySettings.cfg /quiet /lang:en). Without it, ShutUp10++ follows the Windows display language."
+      },
       "userConfigFile": "ooshutup10.cfg",
       "userConfigNotes": "UDP ships no .cfg. Export your own from ShutUp10++ (File > Export settings) and save it as config/ooshutup10.cfg to enable silent mode."
     },
@@ -72,7 +81,13 @@
       },
       "exeName": "BCUninstaller.exe",
       "processName": "BCUninstaller",
-      "uninstallDisplayName": "BCUninstaller*"
+      "uninstallDisplayName": "BCUninstaller*",
+      "language": {
+        "settingsFile": "BCUninstaller.settings",
+        "setting": "Language",
+        "value": "en-US",
+        "notes": "BCU reads its interface language from the Language element of BCUninstaller.settings, an XML file next to BCUninstaller.exe, or next to its launcher when the exe is one of the win-x64 / win-arm64 builds below it. BCU discards a settings file without a MiscVersion element, so a new file gets an empty one. Source: Program.PrepareSettings and CultureConfigurator in BCU's repository."
+      }
     },
     "browser": {
       "name": "Alternative browser",
@@ -108,6 +123,7 @@
             "silentArguments": [ "/S" ]
           },
           "integrity": { "method": "authenticode", "expectedSigner": "Mozilla Corporation" },
+          "languageNotes": "Already in English: winget's Mozilla.Firefox package and the direct download (lang=en-US) are the en-US build.",
           "startMenuInternet": "Firefox*",
           "exePaths": [ "%ProgramFiles%\\Mozilla Firefox\\firefox.exe", "%ProgramFiles(x86)%\\Mozilla Firefox\\firefox.exe" ],
           "policy": {
@@ -134,6 +150,13 @@
             "silentArguments": [ "/qn", "/norestart" ]
           },
           "integrity": { "method": "authenticode", "expectedSigner": "Google LLC" },
+          "languagePolicy": {
+            "key": "HKLM:\\SOFTWARE\\Policies\\Google\\Chrome\\Recommended",
+            "valueName": "ApplicationLocaleValue",
+            "value": "en-US",
+            "notes": "Chrome policy 'Application locale', set as recommended: Chrome opens in English, and you can still choose another language in its settings.",
+            "docs": "https://chromeenterprise.google/policies/#ApplicationLocaleValue"
+          },
           "startMenuInternet": "Google Chrome*",
           "exePaths": [ "%ProgramFiles%\\Google\\Chrome\\Application\\chrome.exe", "%ProgramFiles(x86)%\\Google\\Chrome\\Application\\chrome.exe" ],
           "policy": {
@@ -161,6 +184,13 @@
             "silentArguments": [ ]
           },
           "integrity": { "method": "authenticode", "expectedSigner": "Brave Software, Inc." },
+          "languagePolicy": {
+            "key": "HKLM:\\SOFTWARE\\Policies\\BraveSoftware\\Brave\\Recommended",
+            "valueName": "ApplicationLocaleValue",
+            "value": "en-US",
+            "notes": "The same Chromium policy 'Application locale', set as recommended: Brave opens in English, and you can still choose another language in its settings.",
+            "docs": "https://chromeenterprise.google/policies/#ApplicationLocaleValue"
+          },
           "startMenuInternet": "Brave*",
           "exePaths": [ "%ProgramFiles%\\BraveSoftware\\Brave-Browser\\Application\\brave.exe", "%ProgramFiles(x86)%\\BraveSoftware\\Brave-Browser\\Application\\brave.exe", "%LOCALAPPDATA%\\BraveSoftware\\Brave-Browser\\Application\\brave.exe" ],
           "policy": {

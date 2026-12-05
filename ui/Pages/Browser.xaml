@@ -47,12 +47,14 @@
                 <TextBlock Text="What it changes" Style="{StaticResource SectionTitle}" Margin="0,0,0,4"/>
                 <TextBlock Style="{StaticResource Body}"
                            Text="Installs the browser with winget (or the official installer if winget fails). With extensions ticked, UDP writes one policy value, ExtensionSettings, under HKLM\SOFTWARE\Policies for that browser. Policies that already exist are kept."/>
+                <TextBlock Style="{StaticResource Body}"
+                           Text="Language: Firefox is installed in English. Chrome and Brave get English as their recommended language (policy ApplicationLocaleValue): they open in English, and you can still choose another language in their settings."/>
                 <TextBlock Text="Default browser" Style="{StaticResource SectionTitle}"/>
                 <TextBlock Style="{StaticResource Body}"
                            Text="UDP never forges the protected settings where Windows stores your default apps. With 'Make this browser the default' ticked, it uses the default associations policy (Windows Pro, Enterprise or Education). Otherwise, and on Windows Home, it opens Settings > Default apps at the end of this step and shows you the two clicks needed."/>
                 <TextBlock Text="How to undo" Style="{StaticResource SectionTitle}"/>
                 <TextBlock Style="{StaticResource Body}"
-                           Text="Uninstall the browser from Settings > Apps. Remove the extension policies with 'Revert browser policies created by UDP' on the welcome page, or run: UDP.ps1 -RevertBrowserPolicies. Only the entries UDP added are removed."/>
+                           Text="Uninstall the browser from Settings > Apps. Remove the extension and language policies with 'Revert browser policies created by UDP' on the welcome page, or run: UDP.ps1 -RevertBrowserPolicies. Only the entries UDP added are removed."/>
             </StackPanel>
         </Border>
     </StackPanel>

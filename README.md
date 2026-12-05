@@ -83,6 +83,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\UDP.ps1 -RevertBrowser
 - **Dry run.** See exactly what would happen, without changing anything.
 - **One window at a time.** Silent tools run hidden with their output in UDP's log panel. Interactive tools get a short guide first, and UDP continues by itself when you close them.
 - **One restart.** The tools' own restart prompts are suppressed; you restart once at the end.
+- **One language.** UDP and every tool it opens are in English, whatever the language of Windows, so the guides match what you see.
 - **Before/after report.** UDP measures the PC when it starts and once more after the restart, then shows what changed: processes, RAM, services, startup entries, programs, apps and disk space.
 - **Readable code.** Windows PowerShell 5.1 and WPF, no external modules, no obfuscation, tested in CI.
 
@@ -142,7 +143,7 @@ More in [docs/order-of-operations.md](docs/order-of-operations.md).
 | Win11Debloat | Run Win11Debloat again and restore its registry backup; reinstall apps from the Microsoft Store |
 | ShutUp10++ | ShutUp10++ > Actions > Undo all changes |
 | Bulk Crap Uninstaller | Reinstall the program, or use the restore point |
-| Browser policies (extensions, taskbar, default apps) | Welcome page > "Revert browser policies created by UDP", or `UDP.ps1 -RevertBrowserPolicies` |
+| Browser policies (extensions, language, taskbar, default apps) | Welcome page > "Revert browser policies created by UDP", or `UDP.ps1 -RevertBrowserPolicies` |
 | Edge | Reinstall from [microsoft.com/edge](https://www.microsoft.com/edge) |
 | NVCleanstall | Install the standard driver from [nvidia.com](https://www.nvidia.com/drivers) |
 | Autoruns | Open Autoruns and tick the entry again |
@@ -206,6 +207,21 @@ Edge removal scripts change protected parts of Windows, which some security prod
 </details>
 
 <details>
+<summary><b>Why are the tools in English when my Windows is not?</b></summary>
+
+UDP's pages and step-by-step guides are in English and quote the tools' English button names, so UDP opens every tool in English too, whatever the language of Windows:
+
+- **Win11Debloat:** started with `-Language en-US`.
+- **ShutUp10++:** started with `/lang:en`, from its own command-line help.
+- **Bulk Crap Uninstaller:** its `Language` setting is set to `en-US` before it starts.
+- **Firefox:** UDP installs the English build.
+- **Chrome and Brave:** English is set as their *recommended* language, so you can still choose another one in their settings.
+- **Autoruns and NVCleanstall:** only exist in English.
+
+Your Windows language itself is not changed.
+</details>
+
+<details>
 <summary><b>Can I use ShutUp10++ silently?</b></summary>
 
 Yes, with your own settings. O&O does not publish the file format, so UDP ships no settings file and invents no setting IDs. Run ShutUp10++ once in its window, set it up the way you like, use *File > Export settings*, and save the file as `config\ooshutup10.cfg`. The "Silent" option then becomes available.
@@ -253,6 +269,7 @@ Planned for the next `v0.1.x` releases:
 - [x] Edge removal that works with Edge 120 and newer (v0.1.13)
 - [x] Report: RAM read like Task Manager, and a Measure again button (v0.1.14)
 - [x] Win11Debloat: every option in its own window, and a faster start (v0.1.15)
+- [x] Every tool in English, whatever the Windows language (v0.1.16)
 
 See the [CHANGELOG](CHANGELOG.md) for what each release changed.
 

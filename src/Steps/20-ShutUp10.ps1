@@ -1,5 +1,6 @@
 # Step 2: O&O ShutUp10++ (https://www.oo-software.com/en/shutup10).
-# GUI mode: UDP opens ShutUp10++ and waits until it is closed.
+# GUI mode: UDP opens ShutUp10++ in English (/lang:en, from its own command-line help, so it
+# matches UDP's guide) and waits until it is closed.
 # Silent mode: imports the user's own exported config (config/ooshutup10.cfg) with
 # "OOSU10.exe <file>.cfg /quiet", the syntax written by ShutUp10++ in the header of its exported files.
 # UDP ships no .cfg, so no setting IDs are invented here.
@@ -23,9 +24,17 @@ function Get-UdpShutUp10Plan {
         $lines += "Apply your exported settings silently: OOSU10.exe `"$(Get-UdpShutUp10ConfigPath -Context $Context)`" /quiet"
     }
     else {
-        $lines += 'Show a short guide, then open ShutUp10++ and wait until you close it'
+        $lines += 'Show a short guide, then open ShutUp10++ in English and wait until you close it'
     }
     return $lines
+}
+
+# Arguments for the interactive mode: the language switch (English, like UDP's guide).
+function Get-UdpShutUp10GuiArguments {
+    param([hashtable]$Context)
+    $tool = Get-UdpToolConfig -Context $Context -Id 'shutup10'
+    if ($tool.language) { return @($tool.language.argument) }
+    return @()
 }
 
 function Get-UdpShutUp10Briefing {
@@ -75,8 +84,9 @@ function Invoke-UdpShutUp10 {
         return New-UdpStepResult -Status Success -Message "Settings from $(Split-Path -Leaf $configPath) applied."
     }
 
+    $arguments = @(Get-UdpShutUp10GuiArguments -Context $Context)
     if ($Context.DryRun) {
-        Write-UdpLog '[dry run] would show the ShutUp10++ guide, open ShutUp10++ and wait until it is closed' -Level DryRun
+        Write-UdpLog "[dry run] would show the ShutUp10++ guide, open it ($(Split-Path -Leaf $exe) $($arguments -join ' ')) and wait until it is closed" -Level DryRun
         return New-UdpStepResult -Status Success -Message 'Dry run: ShutUp10++ not opened.'
     }
 
@@ -85,6 +95,6 @@ function Invoke-UdpShutUp10 {
         (New-UdpButton 'skip' 'Skip this step'))
     if ($answer -ne 'launch') { return New-UdpStepResult -Status Skipped -Message 'Skipped by you.' }
 
-    Invoke-UdpInteractiveProcess -FilePath $exe -WaitForProcessName ([System.IO.Path]::GetFileNameWithoutExtension($exe)) | Out-Null
+    Invoke-UdpInteractiveProcess -FilePath $exe -ArgumentList $arguments -WaitForProcessName ([System.IO.Path]::GetFileNameWithoutExtension($exe)) | Out-Null
     return New-UdpStepResult -Status Success -Message 'ShutUp10++ was opened and closed.'
 }

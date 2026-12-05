@@ -4,6 +4,18 @@ All notable changes to Ultimate Debloat Pack are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.1.16] - 2026-12-05
+
+### Changed
+
+- **Every tool opens in English, like UDP, whatever the language of Windows.** On a PC set to another language, the tools used to open in that language while UDP and its guides are in English, so the button names in the guides did not match what you saw.
+  - **Win11Debloat:** started with `-Language en-US`, in its own window and with the recommended settings.
+  - **O&O ShutUp10++:** started with `/lang:en`, the switch from its own command-line help.
+  - **Bulk Crap Uninstaller:** its `Language` setting is set to `en-US` before it starts. With *Keep it installed*, your other BCU settings are kept.
+  - **Chrome and Brave:** English is set as their *recommended* language (policy `ApplicationLocaleValue`), so they open in English and you can still choose another language in their settings. *Revert browser policies created by UDP* removes it.
+  - **Firefox** was already installed in English. Autoruns and NVCleanstall only exist in English.
+- Your Windows language itself is not changed.
+
 ## [0.1.15] - 2026-12-04
 
 ### Changed

@@ -14,7 +14,7 @@
         <CheckBox x:Name="RemoveDefaultAppsCheck" IsChecked="True" Margin="22,4,0,2" Content="Also remove Win11Debloat's recommended selection of apps"/>
         <RadioButton x:Name="ModeWindow" GroupName="W11DMode" Margin="0,8,0,0" Content="Choose everything yourself in Win11Debloat's own window"/>
         <TextBlock Style="{StaticResource Muted}" Margin="22,0,0,6"
-                   Text="Every app and every setting, with Raphire's own descriptions, in your Windows language. UDP shows a short guide first, then waits until you close the window."/>
+                   Text="Every app and every setting, with Raphire's own descriptions, in English like UDP. UDP shows a short guide first, then waits until you close the window."/>
 
         <Border Style="{StaticResource Card}">
             <StackPanel>

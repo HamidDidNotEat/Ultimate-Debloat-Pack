@@ -18,6 +18,14 @@ BCU lists every classic desktop program on the PC (OEM utilities, trial antiviru
 
 **Keep it installed** installs BCU with winget, and it stays installed.
 
+## Language
+
+BCU opens in English, like UDP's guide, whatever the language of Windows. Before BCU starts, UDP sets its `Language` setting to `en-US` in `BCUninstaller.settings`, the XML file where BCU keeps its settings: next to `BCUninstaller.exe`, or next to its launcher when the exe is one of the `win-x64` / `win-arm64` builds below it.
+- **Run once:** the file is new and is deleted with the portable build at the end.
+- **Keep it installed:** only `Language` changes; your other BCU settings are kept. If you had chosen another language, the log says which one, and you can choose it again in BCU's settings.
+
+BCU throws away a settings file that has no `MiscVersion` element, so a new file gets an empty one, which BCU accepts. This follows `Program.PrepareSettings` and `CultureConfigurator` in BCU's source.
+
 ## Integrity: a documented exception
 
 BCU's binaries are **not Authenticode-signed** (checked on v6.3), so UDP cannot verify a publisher signature. Instead:

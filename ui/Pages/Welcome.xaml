@@ -20,6 +20,8 @@
                 <TextBlock Style="{StaticResource Body}" Text="Then a single restart at the very end."/>
                 <TextBlock Style="{StaticResource Muted}"
                            Text="Every tool is downloaded at run time from its official source and checked (digital signature or published checksum) before it runs. Nothing third-party is bundled with UDP."/>
+                <TextBlock Style="{StaticResource Muted}" Margin="0,4,0,0"
+                           Text="Language: every tool opens in English, like UDP, whatever the language of Windows, so the guides match what you see. Chrome and Brave get English as their recommended language, which you can still change in their settings."/>
             </StackPanel>
         </Border>
 

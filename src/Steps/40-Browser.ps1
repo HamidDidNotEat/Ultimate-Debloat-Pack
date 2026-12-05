@@ -3,6 +3,8 @@
 # installation_mode "normal_installed": installed automatically, and you can still disable them.
 # UDP records every extension it adds in state.json, so "Revert browser policies" removes
 # exactly those and nothing that was configured before.
+# Chrome and Brave get English as their recommended language (you can still change it), like UDP;
+# Firefox is installed in English already.
 # The default browser is never changed programmatically: UDP opens Settings > Default apps.
 
 function Test-UdpBrowserAvailable {
@@ -33,6 +35,9 @@ function Get-UdpBrowserPlan {
     if ($extensions.Count -gt 0) {
         $lines += "Add extensions through the $($browser.name) ExtensionSettings policy ($($browser.policy.installationMode)): $(($extensions | ForEach-Object { $_.name }) -join ', ')"
         $lines += "Registry: $($browser.policy.key)\$($browser.policy.valueName)"
+    }
+    if ($browser.languagePolicy) {
+        $lines += "Language: English, recommended through the $($browser.name) policy $($browser.languagePolicy.valueName), so you can still change it in $($browser.name)'s settings"
     }
     if ($Options.Taskbar) {
         $lines += "Taskbar: replace Edge with $($browser.name) through the taskbar layout policy, applied at the next sign-in (you can still unpin anything later)"
@@ -156,7 +161,8 @@ function Set-UdpBrowserExtensionPolicy {
     Save-UdpState -State $state
 }
 
-# Removes the extension policies UDP created (used by the welcome page button and -RevertBrowserPolicies).
+# Removes the policies UDP created: extensions, browser language, taskbar layout and default apps
+# (used by the welcome page button and -RevertBrowserPolicies).
 function Remove-UdpBrowserPolicies {
     param([hashtable]$Context)
 
@@ -167,6 +173,33 @@ function Remove-UdpBrowserPolicies {
     }
 
     $removed = 0
+
+    # Windows policies (taskbar layout, default apps) and browser language policies: remove only the
+    # values UDP created, its file, and the keys it created if they are empty now. Done first, so a
+    # browser key emptied here can be removed with the extension policies below.
+    foreach ($entry in $state.SystemPolicies) {
+        foreach ($valueName in $entry.Values) {
+            if (Get-ItemProperty -Path $entry.Key -Name $valueName -ErrorAction SilentlyContinue) {
+                Remove-ItemProperty -Path $entry.Key -Name $valueName -ErrorAction SilentlyContinue
+                $removed++
+                Write-UdpLog "Removed the policy value $valueName from $($entry.Key) ($($entry.Name))" -Level Info
+            }
+        }
+        if ($entry.File -and (Test-Path -LiteralPath $entry.File)) {
+            Remove-Item -LiteralPath $entry.File -Force -ErrorAction SilentlyContinue
+            Write-UdpLog "Removed $($entry.File)" -Level Info
+        }
+        foreach ($key in @($entry.CreatedKeys)) {
+            if ($key -and (Test-Path -LiteralPath $key)) {
+                $item = Get-Item -LiteralPath $key
+                if ($item.ValueCount -eq 0 -and $item.SubKeyCount -eq 0) {
+                    Remove-Item -LiteralPath $key -Force -ErrorAction SilentlyContinue
+                    Write-UdpLog "Removed the empty key $key" -Level Info
+                }
+            }
+        }
+    }
+
     foreach ($entry in $state.BrowserPolicies) {
         $current = Read-UdpExtensionPolicy -Key $entry.Key -ValueName $entry.ValueName
         if ($current) {
@@ -192,21 +225,6 @@ function Remove-UdpBrowserPolicies {
                 Remove-Item -LiteralPath $entry.Key -Force -ErrorAction SilentlyContinue
                 Write-UdpLog "Removed the empty key $($entry.Key)" -Level Info
             }
-        }
-    }
-
-    # Windows policies (taskbar layout, default apps): remove only the values UDP created, and its file.
-    foreach ($entry in $state.SystemPolicies) {
-        foreach ($valueName in $entry.Values) {
-            if (Get-ItemProperty -Path $entry.Key -Name $valueName -ErrorAction SilentlyContinue) {
-                Remove-ItemProperty -Path $entry.Key -Name $valueName -ErrorAction SilentlyContinue
-                $removed++
-                Write-UdpLog "Removed the policy value $valueName from $($entry.Key) ($($entry.Name))" -Level Info
-            }
-        }
-        if ($entry.File -and (Test-Path -LiteralPath $entry.File)) {
-            Remove-Item -LiteralPath $entry.File -Force -ErrorAction SilentlyContinue
-            Write-UdpLog "Removed $($entry.File)" -Level Info
         }
     }
 
@@ -236,6 +254,50 @@ function Add-UdpSystemPolicyState {
     $state = Get-UdpState
     $state.SystemPolicies = @($state.SystemPolicies | Where-Object { $_.Name -ne $Entry.Name }) + @($Entry)
     Save-UdpState -State $state
+}
+
+# The registry keys that New-Item -Force would create for $Key: the key and its missing parents,
+# deepest first, so the revert can remove them in that order.
+function Get-UdpMissingRegistryKeys {
+    param([string]$Key)
+    $missing = @()
+    $current = $Key
+    while ($current -and -not (Test-Path -LiteralPath $current)) {
+        $missing += $current
+        $current = Split-Path -Parent $current
+    }
+    return $missing
+}
+
+# ---------------------------------------------------------------- language
+
+# Chrome and Brave: English as the *recommended* interface language (Chromium policy
+# ApplicationLocaleValue under ...\Recommended), so the browser opens in English like UDP and you
+# can still choose another language in its settings. Firefox has no languagePolicy: UDP installs
+# its en-US build. A value set by someone else is left alone (Set-UdpPolicyValue).
+function Set-UdpBrowserLanguagePolicy {
+    param([hashtable]$Context, [string]$BrowserId, $Browser)
+
+    $policy = $Browser.languagePolicy
+    if (-not $policy) { return $null }
+    if ($Context.DryRun) {
+        Write-UdpLog "[dry run] would set $($policy.valueName) = $($policy.value) in $($policy.key) (recommended: $($Browser.name) opens in English, and you can still change it)" -Level DryRun
+        return $null
+    }
+
+    $name = "BrowserLanguage-$BrowserId"
+    $previous = (Get-UdpState).SystemPolicies | Where-Object { $_.Name -eq $name } | Select-Object -First 1
+    $existed = [bool](Get-ItemProperty -Path $policy.key -Name $policy.valueName -ErrorAction SilentlyContinue)
+    $createdKeys = @(Get-UdpMissingRegistryKeys -Key $policy.key)
+    if (-not (Set-UdpPolicyValue -Key $policy.key -Name $policy.valueName -Value $policy.value -Type String)) { return $null }
+
+    # Record it only if UDP wrote it, now or in an earlier run, so the revert never removes a value
+    # that someone else had set to English already.
+    if (-not $existed -or $previous) {
+        if ($previous -and $previous.CreatedKeys) { $createdKeys = @($previous.CreatedKeys) }
+        Add-UdpSystemPolicyState -Entry @{ Name = $name; Key = $policy.key; Values = @($policy.valueName); CreatedKeys = $createdKeys; Browser = $BrowserId }
+    }
+    return "$($Browser.name) opens in English (you can change its language in its settings)."
 }
 
 # ---------------------------------------------------------------- taskbar
@@ -519,12 +581,16 @@ function Invoke-UdpBrowser {
         $notes += "Extensions added by policy: $(($extensions | ForEach-Object { $_.name }) -join ', ')."
     }
 
-    # 3. Taskbar: Edge's pin replaced by the new browser (applied at the next sign-in)
+    # 3. Language: English, like UDP (Chrome and Brave; Firefox is installed in English)
+    $languageNote = Set-UdpBrowserLanguagePolicy -Context $Context -BrowserId $Options.Browser -Browser $browser
+    if ($languageNote) { $notes += $languageNote }
+
+    # 4. Taskbar: Edge's pin replaced by the new browser (applied at the next sign-in)
     if ($Options.Taskbar) {
         $notes += (Set-UdpTaskbarLayout -Context $Context -BrowserId $Options.Browser -Browser $browser)
     }
 
-    # 4. Default browser: through the default associations policy where Windows supports it,
+    # 5. Default browser: through the default associations policy where Windows supports it,
     #    otherwise you choose it in Settings.
     $defaultNote = $null
     if ($Options.SetDefault) {
