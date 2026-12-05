@@ -661,7 +661,19 @@ function Show-UdpRequest {
         [void]$c.OverlayButtons.Children.Add($button)
     }
     $c.Overlay.Visibility = 'Visible'
-    $w.Window.Activate() | Out-Null
+    Show-UdpWindowInFront -Window $w.Window
+}
+
+# Brings UDP's window in front when you need to see it (a guide, a question, a tool just closed):
+# restores it if it was minimized and puts it above other windows. Activate() alone is often
+# ignored by Windows while another program has the focus, and never restores a minimized window.
+function Show-UdpWindowInFront {
+    param($Window)
+    if (-not $Window) { return }
+    if ($Window.WindowState -eq 'Minimized') { $Window.WindowState = 'Normal' }
+    $Window.Topmost = $true
+    $Window.Topmost = $false
+    [void]$Window.Activate()
 }
 
 function Show-UdpFinishPage {
@@ -728,6 +740,12 @@ function Update-UdpFromSync {
     }
 
     if (-not $w.Running) { return }
+
+    # A tool you worked in was just closed: show UDP again, so you see what comes next.
+    if ($sync.BringToFront) {
+        $sync.BringToFront = $false
+        Show-UdpWindowInFront -Window $w.Window
+    }
 
     $c.RunProgress.Value = $sync.Progress
     $current = [string]$sync.CurrentStep
@@ -850,13 +868,15 @@ function Initialize-UdpWizard {
             if ($w.Context.Sync.Request) { Complete-UdpRequest -Answer 'abort' }
         })
 
-    # Once, when the window is first drawn: how long UDP took to show it (moments noted by UDP.ps1).
+    # Once, when the window is first drawn: close the "UDP is starting" window and log how long UDP
+    # took to show its own (moments noted by UDP.ps1).
     $window.Add_ContentRendered({
             $timing = $script:Wizard.Context.Timing
             if ($timing -and -not $timing.Shown) {
                 $timing.Shown = [DateTime]::Now
                 Write-UdpLog (Get-UdpStartupTimingText -Timing $timing) -Level Detail
             }
+            Close-UdpSplash -Context $script:Wizard.Context
         })
 
     Show-UdpPage -Index 0

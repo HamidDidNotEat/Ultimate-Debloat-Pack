@@ -189,6 +189,10 @@ function Invoke-UdpInteractiveProcess {
     $open = Format-UdpDuration $watch.Elapsed
     if ($shown) { Write-UdpLog "$name was closed; it was open for $open" -Level Detail }
     else { Write-UdpLog "$name was closed after $open (no window was seen)" -Level Detail }
+
+    # Bring UDP's window back in front, so the next guide or step is not hidden behind other windows.
+    $sync = $script:UdpLogContext.Sync
+    if ($sync) { $sync.BringToFront = $true }
     return $process.ExitCode
 }
 

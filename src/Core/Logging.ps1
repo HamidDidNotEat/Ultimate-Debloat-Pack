@@ -72,8 +72,8 @@ function Format-UdpDuration {
 }
 
 # The log line written once UDP's window is first drawn: how long it took to appear, and where the
-# time went. $Timing holds the moments UDP.ps1 noted (ScriptStart, Loaded, Checked, Shown, and
-# ProcessStart when this PowerShell process was started to run UDP).
+# time went. $Timing holds the moments UDP.ps1 noted (ScriptStart, Splash, Loaded, Checked, Shown,
+# and ProcessStart when this PowerShell process was started to run UDP).
 function Get-UdpStartupTimingText {
     param([Parameter(Mandatory)][hashtable]$Timing)
     $parts = @()
@@ -85,5 +85,7 @@ function Get-UdpStartupTimingText {
     $parts += "loading UDP $(Format-UdpDuration ($Timing.Loaded - $Timing.ScriptStart))"
     $parts += "checking this PC $(Format-UdpDuration ($Timing.Checked - $Timing.Loaded))"
     $parts += "opening the window $(Format-UdpDuration ($Timing.Shown - $Timing.Checked))"
-    return "UDP's window appeared $(Format-UdpDuration ($Timing.Shown - $from)) after start: $($parts -join ', ')"
+    $starting = ''
+    if ($Timing.Splash) { $starting = " (the 'UDP is starting' window after $(Format-UdpDuration ($Timing.Splash - $from)))" }
+    return "UDP's window appeared $(Format-UdpDuration ($Timing.Shown - $from)) after start$($starting): $($parts -join ', ')"
 }

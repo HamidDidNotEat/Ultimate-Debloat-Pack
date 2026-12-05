@@ -4,6 +4,16 @@ All notable changes to Ultimate Debloat Pack are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.1.18] - 2026-12-05
+
+### Changed
+
+- **UDP shows itself at once.** After you accept the administrator prompt, a small "UDP is starting" window appears straight away, while UDP loads and checks the PC; it closes when UDP's window is ready. Before, nothing was on screen for several seconds, longer on a new or busy PC.
+- **Checking the PC is about a second faster.** The processor type (x64 or ARM) is read from the registry instead of asking WMI, which took a second or more.
+- **After the restart, the report comes back sooner.** UDP starts 10 seconds after you sign in instead of a minute, shows the "UDP is starting" window at once, and removes its one-time task with `schtasks.exe` instead of a PowerShell module that can take several seconds to load right after sign-in.
+- **The report window no longer freezes while it waits.** It used to ask Windows for the processor load every 5 seconds in a way that took about a second each time (and several seconds for the first reading after a restart), and the window could not respond meanwhile. These readings now come from the raw performance counters, on a background thread.
+- **UDP comes back in front when it needs you.** When you close a tool, or when the next guide or question appears, UDP's window is restored if it was minimized and brought in front of other windows. Before, the next guide could wait hidden behind other windows.
+
 ## [0.1.17] - 2026-12-05
 
 ### Added

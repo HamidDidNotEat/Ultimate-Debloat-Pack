@@ -33,15 +33,60 @@ function New-UdpReportWindow {
     $controls.CloseButton.Add_Click({ $script:UdpReport.Window.Close() })
     $controls.MeasureAgainButton.Add_Click({ Start-UdpReportMeasureAgain })
 
+    # The readings come from a background thread (Start-UdpReportSampler); this timer only picks
+    # up each new one, so the window never waits for Windows.
     $timer = New-Object System.Windows.Threading.DispatcherTimer
-    $timer.Interval = [TimeSpan]::FromSeconds(5)
+    $timer.Interval = [TimeSpan]::FromSeconds(1)
     $timer.Add_Tick({ Update-UdpReportWait })
+    $window.Add_Closed({ Stop-UdpReportSampler })
 
     $script:UdpReport = @{
         Context = $Context; LastRun = $LastRun; Window = $window; Controls = $controls; Started = (Get-Date); Calm = 0; Timer = $timer
-        Mode = 'wait'; RamSamples = (New-Object 'System.Collections.Generic.List[double]')
+        Mode = 'wait'; RamSamples = (New-Object 'System.Collections.Generic.List[double]'); Sampler = $null; SeenCount = 0
     }
     return $window
+}
+
+# Reads the processor load, RAM in use and uptime every 5 seconds on a background thread. Right
+# after a restart, Windows' first performance query can take several seconds, and the window must
+# stay responsive meanwhile.
+function Start-UdpReportSampler {
+    $r = $script:UdpReport
+    Stop-UdpReportSampler
+    $shared = [hashtable]::Synchronized(@{ Count = 0; Cpu = $null; Ram = $null; UptimeMinutes = 0; Stop = $false; Error = $null })
+    $runspace = [System.Management.Automation.Runspaces.RunspaceFactory]::CreateRunspace()
+    $runspace.Open()
+    $shell = [System.Management.Automation.PowerShell]::Create()
+    $shell.Runspace = $runspace
+    [void]$shell.AddScript({
+            param($Root, $Shared)
+            . (Join-Path $Root 'src\Core\Report.ps1')
+            $boot = (Get-CimInstance -ClassName Win32_OperatingSystem).LastBootUpTime
+            $cpuState = @{}
+            while (-not $Shared.Stop) {
+                try {
+                    $cpu = Get-UdpCpuLoad -State $cpuState
+                    $ram = Get-UdpRamInUseGB
+                    $Shared.Cpu = $cpu
+                    $Shared.Ram = $ram
+                    $Shared.UptimeMinutes = ((Get-Date) - $boot).TotalMinutes
+                    $Shared.Count++
+                }
+                catch { $Shared.Error = $_.Exception.Message }
+                for ($i = 0; $i -lt 50 -and -not $Shared.Stop; $i++) { Start-Sleep -Milliseconds 100 }
+            }
+        }).AddArgument($r.Context.Root).AddArgument($shared)
+    $r.Sampler = @{ Shell = $shell; Runspace = $runspace; Shared = $shared; Handle = $shell.BeginInvoke() }
+    $r.SeenCount = 0
+}
+
+function Stop-UdpReportSampler {
+    $r = $script:UdpReport
+    if (-not $r -or -not $r.Sampler) { return }
+    $r.Sampler.Shared.Stop = $true
+    # Ask it to stop without waiting: a reading in progress may take a few seconds to return.
+    try { [void]$r.Sampler.Shell.BeginStop($null, $null) } catch { }
+    $r.Sampler = $null
 }
 
 function Show-UdpReportTable {
@@ -101,35 +146,44 @@ function Show-UdpReportTable {
     'Reports are saved in C:\ProgramData\UDP\reports.'
 }
 
-# Called every 5 seconds while measuring. RAM is read at every tick and the measurement uses the
-# median of the last 6 readings (30 seconds), so a short spike does not count.
+# Called every second while measuring; acts on each new reading from the background thread (one
+# every 5 seconds). The measurement uses the median of the last 6 RAM readings (30 seconds), so a
+# short spike does not count.
 # 'wait' (after the restart): measure once Windows has been up for 4 minutes and the processor has
 # stayed below 25% for 30 seconds, or after 10 minutes in any case.
 # 'again' (Measure again button): measure after 30 seconds of readings.
 function Update-UdpReportWait {
     $r = $script:UdpReport
-    $os = Get-CimInstance -ClassName Win32_OperatingSystem
-    $uptime = ((Get-Date) - $os.LastBootUpTime).TotalMinutes
-    $cpu = [int](Get-CimInstance -ClassName Win32_Processor | Measure-Object -Property LoadPercentage -Average).Average
-    try { $r.RamSamples.Add((Get-UdpRamInUseGB)) } catch { }
+    $waited = ((Get-Date) - $r.Started).TotalMinutes
+    if ($r.Mode -eq 'wait' -and $waited -ge 10) { Complete-UdpReportMeasure; return }
+    if (-not $r.Sampler) { return }
+    $shared = $r.Sampler.Shared
+    if ($shared.Count -eq $r.SeenCount) { return }
+    $r.SeenCount = $shared.Count
+
+    $cpu = $shared.Cpu
+    $uptime = [double]$shared.UptimeMinutes
+    if ($null -ne $shared.Ram) { $r.RamSamples.Add([double]$shared.Ram) }
     while ($r.RamSamples.Count -gt 6) { $r.RamSamples.RemoveAt(0) }
+    $cpuText = 'being read'
+    if ($null -ne $cpu) { $cpuText = "at $cpu%" }
 
     if ($r.Mode -eq 'again') {
-        $r.Controls.WaitText.Text = "Measuring again: reading RAM for 30 seconds (processor at $cpu%)..."
+        $r.Controls.WaitText.Text = "Measuring again: reading RAM for 30 seconds (processor $cpuText)..."
         if ($r.RamSamples.Count -ge 6) { Complete-UdpReportMeasure }
         return
     }
 
-    if ($uptime -ge 4 -and $cpu -lt 25) { $r.Calm++ } else { $r.Calm = 0 }
-    $waited = ((Get-Date) - $r.Started).TotalMinutes
-    $r.Controls.WaitText.Text = "Waiting for Windows to settle before measuring (processor at $cpu%, PC on for $([int]$uptime) min). This takes a few minutes at most."
-    if (($r.Calm -ge 6 -and $r.RamSamples.Count -ge 6) -or $waited -ge 10) { Complete-UdpReportMeasure }
+    if ($uptime -ge 4 -and $null -ne $cpu -and $cpu -lt 25) { $r.Calm++ } else { $r.Calm = 0 }
+    $r.Controls.WaitText.Text = "Waiting for Windows to settle before measuring (processor $cpuText, PC on for $([int]$uptime) min). This takes a few minutes at most."
+    if ($r.Calm -ge 6 -and $r.RamSamples.Count -ge 6) { Complete-UdpReportMeasure }
 }
 
 # Takes the "after" measurement, saves the report and shows the table.
 function Complete-UdpReportMeasure {
     $r = $script:UdpReport
     $r.Timer.Stop()
+    Stop-UdpReportSampler
     $r.Controls.WaitText.Text = 'Measuring this PC...'
     $r.Window.Dispatcher.Invoke([action] {}, [System.Windows.Threading.DispatcherPriority]::Render)
     try {
@@ -155,6 +209,7 @@ function Start-UdpReportMeasureAgain {
     $r.Controls.WaitText.Text = 'Measuring again: reading RAM for 30 seconds...'
     $r.RamSamples.Clear()
     $r.Mode = 'again'
+    Start-UdpReportSampler
     $r.Timer.Start()
 }
 
@@ -163,6 +218,8 @@ function Show-UdpReportWindow {
     param([Parameter(Mandatory)][hashtable]$Context, [Parameter(Mandatory)]$LastRun, [switch]$Measure, $Owner)
 
     $window = New-UdpReportWindow -Context $Context -LastRun $LastRun
+    # After the restart, the "UDP is starting" window stays until this one is drawn.
+    $window.Add_ContentRendered({ Close-UdpSplash -Context $script:UdpReport.Context })
     if ($Owner) {
         $window.Owner = $Owner
         $window.WindowStartupLocation = 'CenterOwner'
@@ -170,6 +227,7 @@ function Show-UdpReportWindow {
 
     if ($Measure) {
         $script:UdpReport.Controls.WaitText.Text = 'Waiting for Windows to settle before measuring...'
+        Start-UdpReportSampler
         $script:UdpReport.Timer.Start()
     }
     else {

@@ -62,6 +62,26 @@ function Get-UdpRamInUseGB {
     return [math]::Round($used / 1GB, 2)
 }
 
+# Processor load in percent since the previous call, from the raw performance counters (a few
+# milliseconds; Win32_Processor's LoadPercentage takes about a second per call). $State keeps the
+# previous reading between calls; the first call returns $null, because a load needs two readings.
+function Get-UdpCpuLoad {
+    param([Parameter(Mandatory)][hashtable]$State)
+    $sample = Get-CimInstance -ClassName Win32_PerfRawData_PerfOS_Processor -Filter "Name='_Total'" -ErrorAction SilentlyContinue
+    if (-not $sample) { return $null }
+    $idle = [double]$sample.PercentProcessorTime
+    $time = [double]$sample.Timestamp_Sys100NS
+    $load = $null
+    if ($State.ContainsKey('Time') -and $time -gt $State.Time) {
+        # "% Processor Time" counts idle time: load = 1 - idle time / elapsed time.
+        $percent = 100 * (1 - (($idle - $State.Idle) / ($time - $State.Time)))
+        $load = [int][math]::Round([math]::Max(0.0, [math]::Min(100.0, $percent)))
+    }
+    $State.Idle = $idle
+    $State.Time = $time
+    return $load
+}
+
 function Get-UdpMedian {
     param([double[]]$Values)
     $sorted = @($Values | Sort-Object)
@@ -179,8 +199,9 @@ function Copy-UdpAppForReport {
     return $target
 }
 
-# One-time task: at the next sign-in of the user who ran UDP, with administrator rights and no
-# prompt. UDP removes the task as soon as it starts.
+# One-time task: 10 seconds after the next sign-in of the user who ran UDP, with administrator
+# rights and no prompt. UDP removes the task as soon as it starts. The report window itself waits
+# until Windows has settled before it measures, so it does not need to start later.
 function Register-UdpReportTask {
     param([hashtable]$Context)
     $app = Copy-UdpAppForReport -Context $Context
@@ -190,7 +211,7 @@ function Register-UdpReportTask {
 
     $action = New-ScheduledTaskAction -Execute $powershell -Argument $arguments
     $trigger = New-ScheduledTaskTrigger -AtLogOn -User $user
-    $trigger.Delay = 'PT1M'
+    $trigger.Delay = 'PT10S'
     $principal = New-ScheduledTaskPrincipal -UserId $user -LogonType Interactive -RunLevel Highest
     $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit (New-TimeSpan -Hours 1)
     Register-ScheduledTask -TaskPath $script:UdpReportTaskPath -TaskName $script:UdpReportTaskName -Action $action -Trigger $trigger `
@@ -198,12 +219,17 @@ function Register-UdpReportTask {
     Write-UdpLog "Scheduled the before/after report for the next sign-in of $user (task $($script:UdpReportTaskPath)$($script:UdpReportTaskName))." -Level Info
 }
 
+# Uses schtasks.exe, which answers at once: the ScheduledTasks module can take several seconds to
+# load right after sign-in, and after the restart this runs before the report window appears.
 function Unregister-UdpReportTask {
-    $task = Get-ScheduledTask -TaskPath $script:UdpReportTaskPath -TaskName $script:UdpReportTaskName -ErrorAction SilentlyContinue
-    if ($task) {
-        Unregister-ScheduledTask -TaskPath $script:UdpReportTaskPath -TaskName $script:UdpReportTaskName -Confirm:$false -ErrorAction SilentlyContinue
-        Write-UdpLog 'Removed the one-time report task.' -Level Info
-    }
+    $ErrorActionPreference = 'Continue'
+    $schtasks = Join-Path $env:SystemRoot 'System32\schtasks.exe'
+    $name = "$($script:UdpReportTaskPath)$($script:UdpReportTaskName)"
+    $null = & $schtasks /Query /TN $name 2>$null
+    if ($LASTEXITCODE -ne 0) { return }
+    $null = & $schtasks /Delete /TN $name /F 2>$null
+    if ($LASTEXITCODE -eq 0) { Write-UdpLog 'Removed the one-time report task.' -Level Info }
+    else { Write-UdpLog "Could not remove the one-time report task $name (schtasks exit code $LASTEXITCODE)." -Level Warning }
 }
 
 # Saves the finished report (JSON for UDP, text for people) and marks it done in state.json.

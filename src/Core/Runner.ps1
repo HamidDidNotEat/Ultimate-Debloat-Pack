@@ -36,6 +36,8 @@ function New-UdpSync {
             Finished      = $false
             Results       = $null
             FatalError    = $null
+            # Set when a tool you worked in closes: the window comes back in front.
+            BringToFront  = $false
         })
 }
 

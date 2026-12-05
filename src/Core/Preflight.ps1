@@ -108,9 +108,12 @@ function Test-UdpTarSupports7z {
     }
 }
 
+# The system's own PROCESSOR_ARCHITECTURE (AMD64, ARM64 or x86), read from the registry: asking
+# WMI (Win32_Processor) takes a second or more, and the process's own environment can say AMD64
+# for a program emulated on an ARM PC.
 function Get-UdpArchitecture {
-    $cpu = Get-CimInstance -ClassName Win32_Processor -ErrorAction SilentlyContinue | Select-Object -First 1
-    if ($cpu -and $cpu.Architecture -eq 12) { return 'arm64' }
+    $environment = Get-ItemProperty -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\Environment' -Name PROCESSOR_ARCHITECTURE -ErrorAction SilentlyContinue
+    if ($environment -and $environment.PROCESSOR_ARCHITECTURE -eq 'ARM64') { return 'arm64' }
     if ([Environment]::Is64BitOperatingSystem) { return 'x64' }
     return 'x86'
 }
