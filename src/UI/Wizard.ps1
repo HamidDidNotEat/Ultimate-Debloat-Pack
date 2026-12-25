@@ -10,6 +10,7 @@ $script:StatusGlyphs = @{
     Pending = @{ Glyph = [string][char]0xEA3A; Color = '#9CA3AF' }
     Running = @{ Glyph = [string][char]0xE768; Color = '#2563EB' }
     Success = @{ Glyph = [string][char]0xE73E; Color = '#16A34A' }
+    Partial = @{ Glyph = [string][char]0xE7BA; Color = '#D97706' }
     Skipped = @{ Glyph = [string][char]0xE738; Color = '#D97706' }
     Failed  = @{ Glyph = [string][char]0xE711; Color = '#DC2626' }
 }
@@ -47,6 +48,25 @@ function New-UdpTextBlock {
     return $block
 }
 
+# A tick box with a bold name and a short description.
+function New-UdpChoiceBox {
+    param([string]$Name, [string]$Description, [bool]$Checked)
+    $label = New-Object System.Windows.Controls.TextBlock
+    $label.TextWrapping = 'Wrap'
+    $nameRun = New-Object System.Windows.Documents.Run($Name)
+    $nameRun.FontWeight = 'SemiBold'
+    [void]$label.Inlines.Add($nameRun)
+    if ($Description) {
+        $descriptionRun = New-Object System.Windows.Documents.Run(": $Description")
+        $descriptionRun.Foreground = New-UdpBrush '#4B5563'
+        [void]$label.Inlines.Add($descriptionRun)
+    }
+    $check = New-Object System.Windows.Controls.CheckBox
+    $check.Content = $label
+    $check.IsChecked = $Checked
+    return $check
+}
+
 function Get-UdpPage {
     param([string]$Id)
     return ($script:Wizard.Pages | Where-Object { $_.Id -eq $Id } | Select-Object -First 1)
@@ -61,24 +81,64 @@ function Get-UdpVisiblePages {
     return @($script:Wizard.Pages | Where-Object { & $_.Visible })
 }
 
+# Shrinks a window that is larger than the screen's usable area, so its title bar and its buttons
+# stay in reach: a 1080p laptop at 150% scaling is only 672 units high.
+function Set-UdpWindowFit {
+    param([Parameter(Mandatory)]$Window, $Area = [System.Windows.SystemParameters]::WorkArea)
+    foreach ($side in 'Width', 'Height') {
+        if ($Window."Min$side" -gt $Area.$side) { $Window."Min$side" = $Area.$side }
+        if ($Window.$side -gt $Area.$side) { $Window.$side = $Area.$side }
+    }
+}
+
+# UDP's logo in the title bar and on the window itself.
+function Set-UdpWindowLogo {
+    param([Parameter(Mandatory)]$Window, [Parameter(Mandatory)]$Image, [Parameter(Mandatory)][string]$Root)
+    $path = Join-Path $Root 'ui\logo.png'
+    if (-not (Test-Path -LiteralPath $path)) { return }
+    $logo = New-Object System.Windows.Media.Imaging.BitmapImage
+    $logo.BeginInit()
+    $logo.UriSource = New-Object System.Uri($path)
+    $logo.CacheOption = [System.Windows.Media.Imaging.BitmapCacheOption]::OnLoad
+    $logo.EndInit()
+    $Window.Icon = $logo
+    $Image.Source = $logo
+}
+
+# Brings the window to the front when UDP is started a second time (src\Core\Instance.ps1).
+$script:UdpShowListener = $null
+function Start-UdpShowListener {
+    param($Window, [hashtable]$Context)
+    if (-not $Context.Instance -or -not $Context.Instance.Show) { return }
+    $timer = New-Object System.Windows.Threading.DispatcherTimer
+    $timer.Interval = [TimeSpan]::FromMilliseconds(500)
+    $script:UdpShowListener = @{ Window = $Window; Event = $Context.Instance.Show; Timer = $timer }
+    $timer.Add_Tick({ if ($script:UdpShowListener.Event.WaitOne(0)) { Show-UdpWindowInFront -Window $script:UdpShowListener.Window } })
+    $timer.Start()
+}
+
 # ---------------------------------------------------------------- page setup
 
-function Initialize-UdpWelcomePage {
-    $ctx = $script:Wizard.Context
-    $system = $ctx.System
-
+# What UDP found out about this PC, and what is missing on it.
+function Update-UdpWelcomeStatus {
+    $system = $script:Wizard.Context.System
     (Get-UdpPageControl 'welcome' 'SystemInfo').Text = Format-UdpSystemInfo -System $system
-    (Get-UdpPageControl 'welcome' 'DryRunCheck').IsChecked = [bool]$ctx.DryRun
 
     $warnings = @()
     if (-not $system.IsSupportedOS) { $warnings += 'This version of Windows is not supported. UDP targets Windows 11 and Windows 10.' }
-    if (-not $system.Internet) { $warnings += 'No internet connection: the tools cannot be downloaded, so their steps are unavailable.' }
+    if (-not $system.Internet) { $warnings += 'No internet connection: the tools cannot be downloaded, so their steps are unavailable. UDP keeps checking and turns them on by itself as soon as this PC is online.' }
     if (-not $system.Winget) { $warnings += 'winget was not found. Install "App Installer" from the Microsoft Store for the best results; UDP uses official direct downloads where it can.' }
     if (-not $system.IsWindows11 -and $system.IsSupportedOS) { $warnings += 'Windows 10 detected: options that only exist on Windows 11 are hidden.' }
-    if ($warnings.Count -gt 0) {
-        (Get-UdpPageControl 'welcome' 'PreflightWarningsText').Text = ($warnings -join "`r`n")
-        (Get-UdpPageControl 'welcome' 'PreflightWarnings').Visibility = 'Visible'
-    }
+    $box = Get-UdpPageControl 'welcome' 'PreflightWarnings'
+    (Get-UdpPageControl 'welcome' 'PreflightWarningsText').Text = ($warnings -join "`r`n")
+    if ($warnings.Count -gt 0) { $box.Visibility = 'Visible' } else { $box.Visibility = 'Collapsed' }
+}
+
+function Initialize-UdpWelcomePage {
+    $ctx = $script:Wizard.Context
+
+    Update-UdpWelcomeStatus
+    (Get-UdpPageControl 'welcome' 'DryRunCheck').IsChecked = [bool]$ctx.DryRun
 
     # Last run, from state.json.
     $lastRun = (Get-UdpState).LastRun
@@ -95,6 +155,15 @@ function Initialize-UdpWelcomePage {
             $open.Add_Click({ Show-UdpReportWindow -Context $script:Wizard.Context -LastRun (Get-UdpState).LastRun -Owner $script:Wizard.Window })
         }
     }
+
+    Update-UdpPutBackCard
+    (Get-UdpPageControl 'welcome' 'PutBackButton').Add_Click({
+            $context = $script:Wizard.Context
+            $context.DryRun = [bool](Get-UdpPageControl 'welcome' 'DryRunCheck').IsChecked
+            Show-UdpPutBackWindow -Context $context -Owner $script:Wizard.Window
+            try { Update-UdpPutBackCard -Items @(Get-UdpPutBackItems -Context $context) }
+            catch { Write-UdpLog "Could not read the list of uninstalled apps: $($_.Exception.Message)" -Level Warning }
+        })
 
     $agree = Get-UdpPageControl 'welcome' 'AgreeCheck'
     $agree.Add_Checked({ Update-UdpNavigation })
@@ -114,19 +183,102 @@ function Initialize-UdpWelcomePage {
         })
 }
 
-# Common part of every tool page: disable it with a reason when the step cannot run on this PC.
-function Initialize-UdpToolAvailability {
-    param([string]$PageId, [string]$StepId)
+# The welcome page's line about uninstalled apps. $Items: see Get-UdpPutBackItems.
+function Update-UdpPutBackCard {
+    param([object[]]$Items)
+    $count = @($Items | Where-Object { $_ -and -not $_.Known }).Count
+    $text = 'UDP can put back common apps such as Microsoft 365, OneNote or the Microsoft Store. From now on, it also notes what gets uninstalled.'
+    if ($count -eq 1) { $text = 'UDP noted 1 uninstalled app. You can put it back here, and also common apps such as Microsoft 365 or OneNote.' }
+    elseif ($count -gt 1) { $text = "UDP noted $count uninstalled apps. You can put them back here, and also common apps such as Microsoft 365 or OneNote." }
+    (Get-UdpPageControl 'welcome' 'PutBackText').Text = $text
+}
+
+# Looks at what is installed (src\Core\Apps.ps1) on a background thread, so UDP opens at once.
+function Start-UdpAppWatch {
+    $context = $script:Wizard.Context
+    $by = ''
+    if (Test-UdpRunCutOff -LastRun (Get-UdpState).LastRun) { $by = 'the run that was interrupted' }
+    $context.Sync.LookingAtApps = $true
+    $copy = $context.Clone()
+    $copy.LogPrefix = '[background] '
+    $script:Wizard.AppWatch = Start-UdpBackground -Context $copy -Function 'Invoke-UdpAppWatch' -Parameters @{ By = $by }
+}
+
+function Complete-UdpAppWatch {
+    $job = $script:Wizard.AppWatch
+    $script:Wizard.AppWatch = $null
+    $script:Wizard.Context.Sync.LookingAtApps = $false
+    Update-UdpPutBackCard -Items @($job.Shared.Result)
+    Stop-UdpBackground -Job $job
+}
+
+# Common part of every tool page: switched off, with the reason, while the step cannot run on this PC.
+# Called again when the PC comes online: the page then gets back the tick it had before (WantedTicks).
+function Update-UdpToolAvailability {
+    param([string]$StepId)
     $step = Get-UdpStepCatalog | Where-Object { $_.Id -eq $StepId }
     $availability = & $step.Available -Context $script:Wizard.Context
+    $check = Get-UdpPageControl $StepId 'EnableCheck'
+    $note = Get-UdpPageControl $StepId 'UnavailableNote'
+    $wanted = $script:Wizard.WantedTicks
     if (-not $availability.Available) {
-        $check = Get-UdpPageControl $PageId 'EnableCheck'
+        if ($check.IsEnabled) { $wanted[$StepId] = [bool]$check.IsChecked }
         $check.IsChecked = $false
         $check.IsEnabled = $false
-        $note = Get-UdpPageControl $PageId 'UnavailableNote'
         $note.Text = "Not available on this PC: $($availability.Reason)"
         $note.Visibility = 'Visible'
     }
+    elseif (-not $check.IsEnabled) {
+        $check.IsEnabled = $true
+        $check.IsChecked = $wanted[$StepId]
+        $note.Visibility = 'Collapsed'
+    }
+}
+
+# UDP started without internet: right after a restart, for example, Wi-Fi can need a few seconds more.
+# A background thread keeps looking, so the window never waits for the network.
+function Start-UdpInternetWatch {
+    $shared = [hashtable]::Synchronized(@{ Online = $false; Stop = $false })
+    $shell = [System.Management.Automation.PowerShell]::Create()
+    [void]$shell.AddScript({
+            param($File, $Shared)
+            $ProgressPreference = 'SilentlyContinue'
+            . $File
+            while (-not $Shared.Stop) {
+                if (Test-UdpInternet) { $Shared.Online = $true; return }
+                for ($i = 0; $i -lt 15 -and -not $Shared.Stop; $i++) { Start-Sleep -Milliseconds 200 }
+            }
+        }).AddArgument((Join-Path $script:Wizard.Context.Root 'src\Core\Preflight.ps1')).AddArgument($shared)
+    $script:Wizard.InternetWatch = @{ Shared = $shared; Shell = $shell; Handle = $shell.BeginInvoke() }
+}
+
+function Stop-UdpInternetWatch {
+    $watch = $script:Wizard.InternetWatch
+    if (-not $watch) { return }
+    $script:Wizard.InternetWatch = $null
+    $watch.Shared.Stop = $true
+    if ($watch.Handle.IsCompleted) { $watch.Shell.Dispose() }
+    else { try { [void]$watch.Shell.BeginStop($null, $null) } catch { } }
+}
+
+# The PC is online now: every step that only waited for that can be chosen.
+function Complete-UdpInternetWatch {
+    Stop-UdpInternetWatch
+    $script:Wizard.Context.System.Internet = $true
+    Write-UdpLog 'This PC is online now: the steps that need the internet are available.' -Level Info
+    Update-UdpWelcomeStatus
+    foreach ($step in Get-UdpStepCatalog) { Update-UdpToolAvailability -StepId $step.Id }
+    Update-UdpEdgePage
+    if ((Get-UdpVisiblePages)[$script:Wizard.Index].Id -eq 'summary') { Show-UdpPage -Index $script:Wizard.Index }
+}
+
+# The steps you chose that are only switched off because this PC is not online yet.
+function Get-UdpWaitingSteps {
+    $ctx = $script:Wizard.Context
+    if ($ctx.System.Internet) { return @() }
+    $online = @{ Root = $ctx.Root; Config = $ctx.Config; System = $ctx.System.Clone() }
+    $online.System.Internet = $true
+    return @(Get-UdpStepCatalog | Where-Object { $script:Wizard.WantedTicks[$_.Id] -and (& $_.Available -Context $online).Available })
 }
 
 # "Also remove the recommended apps" only applies to the recommended settings: in Win11Debloat's
@@ -189,22 +341,10 @@ function Update-UdpBrowserPage {
     $panel = Get-UdpPageControl 'browser' 'ExtensionsPanel'
     $panel.Children.Clear()
     foreach ($extension in $browser.extensions) {
-        $check = New-Object System.Windows.Controls.CheckBox
-        $label = New-Object System.Windows.Controls.TextBlock
-        $label.TextWrapping = 'Wrap'
-        $nameRun = New-Object System.Windows.Documents.Run($extension.name)
-        $nameRun.FontWeight = 'SemiBold'
-        [void]$label.Inlines.Add($nameRun)
-        if ($extension.description) {
-            $descriptionRun = New-Object System.Windows.Documents.Run(": $($extension.description)")
-            $descriptionRun.Foreground = New-UdpBrush '#4B5563'
-            [void]$label.Inlines.Add($descriptionRun)
-        }
-        $check.Content = $label
+        $check = New-UdpChoiceBox -Name $extension.name -Description $extension.description -Checked ([bool]$extension.default)
         # The store ID is what the policy uses: available on hover and in the log, not on the page.
         $check.ToolTip = "Extension ID: $($extension.id)"
         $check.Tag = $extension.id
-        $check.IsChecked = [bool]$extension.default
         [void]$panel.Children.Add($check)
     }
     (Get-UdpPageControl 'browser' 'ManagedNote').Text = $script:ManagedNotes[$id]
@@ -345,6 +485,45 @@ function Get-UdpWizardSelection {
     }
 }
 
+# Ticks only these steps and restores what was chosen for them in an earlier run (state.json).
+function Set-UdpWizardSelection {
+    param($Selection, [string[]]$StepIds)
+    foreach ($id in 'win11debloat', 'shutup10', 'bcu', 'browser', 'edge', 'nvcleanstall', 'autoruns') {
+        $check = Get-UdpPageControl $id 'EnableCheck'
+        # A step that waits for the internet gets its tick once the PC is online.
+        if ($check.IsEnabled) { $check.IsChecked = ($StepIds -contains $id) } else { $script:Wizard.WantedTicks[$id] = ($StepIds -contains $id) }
+    }
+    if ($Selection.win11debloat.Mode -eq 'Window') { (Get-UdpPageControl 'win11debloat' 'ModeWindow').IsChecked = $true }
+    (Get-UdpPageControl 'win11debloat' 'RemoveDefaultAppsCheck').IsChecked = [bool]$Selection.win11debloat.RemoveDefaultApps
+    $silent = Get-UdpPageControl 'shutup10' 'ModeSilent'
+    if ($Selection.shutup10.Mode -eq 'Silent' -and $silent.IsEnabled) { $silent.IsChecked = $true }
+    if ($Selection.bcu.Mode -eq 'Install') { (Get-UdpPageControl 'bcu' 'ModeInstall').IsChecked = $true }
+    # Choosing the browser fills its list of extensions, so it comes before them.
+    $radio = @{ firefox = 'FirefoxRadio'; chrome = 'ChromeRadio'; brave = 'BraveRadio' }[[string]$Selection.browser.Browser]
+    if ($radio) { (Get-UdpPageControl 'browser' $radio).IsChecked = $true }
+    (Get-UdpPageControl 'browser' 'ExtensionsCheck').IsChecked = [bool]$Selection.browser.Extensions
+    foreach ($box in (Get-UdpPageControl 'browser' 'ExtensionsPanel').Children) { $box.IsChecked = (@($Selection.browser.ExtensionIds) -contains [string]$box.Tag) }
+    foreach ($pair in @(@('TaskbarCheck', 'Taskbar'), @('DefaultsCheck', 'SetDefault'))) {
+        $box = Get-UdpPageControl 'browser' $pair[0]
+        if ($box.IsEnabled) { $box.IsChecked = [bool]$Selection.browser.($pair[1]) }
+    }
+    (Get-UdpPageControl 'edge' 'ConfirmNoBrowserCheck').IsChecked = [bool]$Selection.edge.ConfirmedNoBrowser
+    if ($null -ne $Selection.Report) { (Get-UdpPageControl 'summary' 'ReportCheck').IsChecked = [bool]$Selection.Report }
+}
+
+# Offers to go on with a run that was cut off, by a restart for example.
+function Request-UdpContinue {
+    $last = (Get-UdpState).LastRun
+    if (-not (Test-UdpRunCutOff -LastRun $last)) { return }
+    $left = @(Get-UdpRemainingSteps -LastRun $last)
+    $names = ($left | ForEach-Object { "- $($_.name)" }) -join "`r`n"
+    $question = "The UDP run of $(Format-UdpDate $last.date) stopped before it was finished, for example because Windows restarted.`r`n`r`nStill to do:`r`n$names`r`n`r`nContinue with these steps? You see the summary first."
+    if ([System.Windows.MessageBox]::Show($script:Wizard.Window, $question, 'UDP', 'YesNo', 'Question') -ne 'Yes') { return }
+    Set-UdpWizardSelection -Selection $last.selection -StepIds @($left | ForEach-Object { $_.id })
+    $script:Wizard.Continues = $last
+    Show-UdpPageById -Id 'summary'
+}
+
 function Update-UdpSummaryPage {
     $ctx = $script:Wizard.Context
     $ctx.DryRun = [bool](Get-UdpPageControl 'welcome' 'DryRunCheck').IsChecked
@@ -379,7 +558,14 @@ function Update-UdpSummaryPage {
     $number++
     & $add "$number. Finish" @('Show the result of every step and the log file location', 'Ask you to restart Windows once')
 
-    $skipped = @(Get-UdpStepCatalog | Where-Object { $plan.Id -notcontains $_.Id } | ForEach-Object { $_.Name })
+    $waiting = @(Get-UdpWaitingSteps)
+    (Get-UdpPageControl 'summary' 'WaitingText').Text = "This PC is not online yet. These steps need the internet and are added here by themselves as soon as it is: $(($waiting | ForEach-Object { $_.Name }) -join ', ')."
+    $box = Get-UdpPageControl 'summary' 'WaitingBox'
+    if ($waiting.Count -gt 0) { $box.Visibility = 'Visible' } else { $box.Visibility = 'Collapsed' }
+    # While everything you chose is waiting, Start would end the run without doing any of it.
+    $script:Wizard.CanStart = ($plan.Count -gt 0 -or $waiting.Count -eq 0)
+
+    $skipped = @(Get-UdpStepCatalog | Where-Object { $plan.Id -notcontains $_.Id -and $waiting.Id -notcontains $_.Id } | ForEach-Object { $_.Name })
     if ($skipped.Count -gt 0) {
         [void]$panel.Children.Add((New-UdpTextBlock -Text "Not run: $($skipped -join ', ')" -Style 'Muted'))
     }
@@ -422,7 +608,7 @@ function Update-UdpNavigation {
         }
         'summary' {
             $c.BackButton.IsEnabled = $true
-            $c.NextButton.IsEnabled = $true
+            $c.NextButton.IsEnabled = $w.CanStart
             if ($w.Context.DryRun) { $c.NextButton.Content = 'Start dry run' } else { $c.NextButton.Content = 'Start' }
         }
         'run' {
@@ -454,6 +640,7 @@ function Show-UdpPage {
         'edge' { Update-UdpEdgePage }
         'summary' { Update-UdpSummaryPage }
     }
+    $w.PageWatch = [System.Diagnostics.Stopwatch]::StartNew()
     $w.Controls.PageHost.Content = $page.Root
     $page.Root.ScrollToTop()
     Update-UdpNavigation
@@ -482,8 +669,14 @@ function Test-UdpPageCanLeave {
     return $true
 }
 
+# A double-click must not count twice: on the last tool page the second click would land on Start.
+function Test-UdpPageJustOpened {
+    return ($script:Wizard.PageWatch -and $script:Wizard.PageWatch.ElapsedMilliseconds -lt 700)
+}
+
 function Invoke-UdpNext {
     $w = $script:Wizard
+    if (Test-UdpPageJustOpened) { return }
     $visible = Get-UdpVisiblePages
     $page = $visible[$w.Index]
     if (-not (Test-UdpPageCanLeave -Page $page)) { return }
@@ -492,6 +685,7 @@ function Invoke-UdpNext {
 }
 
 function Invoke-UdpBack {
+    if (Test-UdpPageJustOpened) { return }
     Show-UdpPage -Index ($script:Wizard.Index - 1)
 }
 
@@ -559,6 +753,7 @@ function Start-UdpWizardRun {
     $w.Controls.RunProgress.Value = 0
     $w.Controls.LogExpander.IsExpanded = $true
     Write-UdpLog "Selection: $(ConvertTo-Json -InputObject $selection -Depth 4 -Compress)" -Level Detail
+    if ($w.Continues -and -not $ctx.DryRun) { $selection.Continues = $w.Continues }
 
     Show-UdpPageById -Id 'run'
     $w.Runner = Start-UdpRunner -Context $ctx -Selection $selection
@@ -568,7 +763,12 @@ function Complete-UdpRequest {
     param([string]$Answer)
     $sync = $script:Wizard.Context.Sync
     $script:Wizard.Controls.Overlay.Visibility = 'Collapsed'
+    # The buttons go with their question, so a key that is held down cannot press one again.
+    $script:Wizard.Controls.OverlayButtons.Children.Clear()
     if ($script:Wizard.LogWasExpanded) { $script:Wizard.Controls.LogExpander.IsExpanded = $true }
+    # The step that asked reads what you ticked from the objects it sent (Request-UdpDecision).
+    foreach ($box in $script:Wizard.ChoiceBoxes) { $box.Tag.Checked = [bool]$box.IsChecked }
+    $script:Wizard.ChoiceBoxes = @()
     $sync.Response = $Answer
     [void]$sync.ResponseEvent.Set()
 }
@@ -630,6 +830,7 @@ function Show-UdpRequest {
     $w = $script:Wizard
     $c = $w.Controls
     $w.ShownRequestId = $Request.Id
+    $w.ChoiceBoxes = @()
 
     if ($Request.Kind -eq 'PickFile') {
         $dialog = New-Object Microsoft.Win32.OpenFileDialog
@@ -647,6 +848,12 @@ function Show-UdpRequest {
     $c.LogExpander.IsExpanded = $false
     $c.OverlayTitle.Text = $Request.Title
     Add-UdpFormattedText -Panel $c.OverlayBody -Text $Request.Body
+    foreach ($choice in $Request.Choices) {
+        $box = New-UdpChoiceBox -Name $choice.Name -Description $choice.Description -Checked ([bool]$choice.Checked)
+        $box.Tag = $choice
+        $w.ChoiceBoxes += $box
+        [void]$c.OverlayBody.Children.Add($box)
+    }
     $c.OverlayScroll.ScrollToTop()
     $c.OverlayButtons.Children.Clear()
     $ordered = @($Request.Buttons | Where-Object { -not $_.Primary }) + @($Request.Buttons | Where-Object { $_.Primary })
@@ -694,6 +901,7 @@ function Show-UdpFinishPage {
     }
 
     $failed = @($results | Where-Object { $_.Status -eq 'Failed' }).Count
+    $partial = @($results | Where-Object { $_.Status -eq 'Partial' }).Count
     $title = Get-UdpPageControl 'finish' 'FinishTitle'
     $subtitle = Get-UdpPageControl 'finish' 'FinishSubtitle'
     if ($ctx.DryRun) {
@@ -705,12 +913,22 @@ function Show-UdpFinishPage {
         $title.Text = 'Finished with problems'
         $subtitle.Text = "$failed step(s) failed. The log has the details. The restore point lets you undo everything if needed."
     }
+    elseif ($partial -gt 0) {
+        $title.Text = 'Finished, with something to check'
+        $subtitle.Text = 'Every selected step has finished, but not everything in it worked. See the orange step below.'
+    }
     else {
         $title.Text = 'All done'
         $subtitle.Text = 'Every selected step has finished.'
     }
     (Get-UdpPageControl 'finish' 'LogPathText').Text = $ctx.LogFile
     if ($sync.ReportScheduled) { (Get-UdpPageControl 'finish' 'ReportNote').Visibility = 'Visible' }
+    if ($sync.Uninstalled -gt 0) {
+        $what = "$($sync.Uninstalled) apps were uninstalled. UDP noted them: if you miss one"
+        if ($sync.Uninstalled -eq 1) { $what = '1 app was uninstalled. UDP noted it: if you miss it' }
+        (Get-UdpPageControl 'finish' 'UninstalledText').Text = "$what later, start UDP again and click ""Put apps back"" on the first page."
+        (Get-UdpPageControl 'finish' 'UninstalledBox').Visibility = 'Visible'
+    }
 
     $w.Controls.RunProgress.Visibility = 'Collapsed'
     # Collapse the log so the results and the restart buttons are visible without scrolling.
@@ -739,6 +957,9 @@ function Update-UdpFromSync {
         $c.LogBox.ScrollToEnd()
     }
 
+    if ($w.InternetWatch -and $w.InternetWatch.Shared.Online -and -not $w.Running) { Complete-UdpInternetWatch }
+    if ($w.AppWatch -and $w.AppWatch.Shared.Done) { Complete-UdpAppWatch }
+
     if (-not $w.Running) { return }
 
     # A tool you worked in was just closed: show UDP again, so you see what comes next.
@@ -750,11 +971,24 @@ function Update-UdpFromSync {
     $c.RunProgress.Value = $sync.Progress
     $current = [string]$sync.CurrentStep
     (Get-UdpPageControl 'run' 'CurrentStepText').Text = $current
-    $c.FooterStatus.Text = "Running: $current"
+    if ($w.CloseWhenDone) { $c.FooterStatus.Text = "Closing after this step: $current" } else { $c.FooterStatus.Text = "Running: $current" }
     foreach ($id in @($w.StepRows.Keys)) {
         $state = $sync.StepStates[$id]
         if ($state) { Set-UdpStepRowState -Row $w.StepRows[$id] -Status $state.Status -Message $state.Message }
     }
+
+    # What the step is doing right now: a download's progress, or a tool that does not react.
+    $activity = $sync.Activity
+    $box = Get-UdpPageControl 'run' 'ActivityBox'
+    if ($activity) {
+        (Get-UdpPageControl 'run' 'ActivityText').Text = $activity.Text
+        $bar = Get-UdpPageControl 'run' 'ActivityProgress'
+        if ($activity.Percent -ge 0) { $bar.Value = $activity.Percent; $bar.Visibility = 'Visible' } else { $bar.Visibility = 'Collapsed' }
+        $button = Get-UdpPageControl 'run' 'ActivityButton'
+        if ($activity.Button) { $button.Content = $activity.Button; $button.Tag = $activity.Id; $button.Visibility = 'Visible' } else { $button.Visibility = 'Collapsed' }
+        $box.Visibility = 'Visible'
+    }
+    else { $box.Visibility = 'Collapsed' }
 
     $request = $sync.Request
     if ($request -and $request.Id -ne $w.ShownRequestId) { Show-UdpRequest -Request $request }
@@ -762,7 +996,7 @@ function Update-UdpFromSync {
     if ($sync.Finished) {
         $w.Running = $false
         Update-UdpFromSync
-        Show-UdpFinishPage
+        if ($w.CloseWhenDone) { $w.Window.Close() } else { Show-UdpFinishPage }
     }
 }
 
@@ -782,17 +1016,9 @@ function Initialize-UdpWizard {
         $controls[$name] = $window.FindName($name)
     }
     $controls.VersionText.Text = "Version $($Context.Config.project.version)"
+    Set-UdpWindowFit -Window $window
 
-    $logoPath = Join-Path $root 'ui\logo.png'
-    if (Test-Path -LiteralPath $logoPath) {
-        $logo = New-Object System.Windows.Media.Imaging.BitmapImage
-        $logo.BeginInit()
-        $logo.UriSource = New-Object System.Uri($logoPath)
-        $logo.CacheOption = [System.Windows.Media.Imaging.BitmapCacheOption]::OnLoad
-        $logo.EndInit()
-        $window.Icon = $logo
-        $window.FindName('SidebarLogo').Source = $logo
-    }
+    Set-UdpWindowLogo -Window $window -Image $window.FindName('SidebarLogo') -Root $root
 
     $pageDefinitions = @(
         @{ Id = 'welcome'; Title = 'Welcome'; File = 'Welcome.xaml'; Visible = { $true } }
@@ -828,13 +1054,19 @@ function Initialize-UdpWizard {
         Running        = $false
         StepRows       = @{}
         ShownRequestId = $null
+        PageWatch      = $null
+        Continues      = $null
+        CloseWhenDone  = $false
+        ChoiceBoxes    = @()
+        CanStart       = $true
+        WantedTicks    = @{}
+        InternetWatch  = $null
+        AppWatch       = $null
     }
 
     Initialize-UdpWelcomePage
-    foreach ($pair in @(@('win11debloat', 'win11debloat'), @('shutup10', 'shutup10'), @('bcu', 'bcu'), @('browser', 'browser'),
-            @('edge', 'edge'), @('nvcleanstall', 'nvcleanstall'), @('autoruns', 'autoruns'))) {
-        Initialize-UdpToolAvailability -PageId $pair[0] -StepId $pair[1]
-    }
+    # Each tool page has the Id of its step.
+    foreach ($step in Get-UdpStepCatalog) { Update-UdpToolAvailability -StepId $step.Id }
     Initialize-UdpWin11DebloatPage
     Initialize-UdpShutUp10Page
     Initialize-UdpBcuPage
@@ -845,6 +1077,7 @@ function Initialize-UdpWizard {
     $controls.NextButton.Add_Click({ Invoke-UdpNext })
     $controls.BackButton.Add_Click({ Invoke-UdpBack })
     $controls.CancelButton.Add_Click({ $script:Wizard.Window.Close() })
+    (Get-UdpPageControl 'run' 'ActivityButton').Add_Click({ $script:Wizard.Context.Sync.ActivityClicked = [string]$this.Tag })
 
     (Get-UdpPageControl 'finish' 'OpenLogButton').Add_Click({
             Start-Process -FilePath explorer.exe -ArgumentList "/select,`"$($script:Wizard.Context.LogFile)`""
@@ -862,8 +1095,17 @@ function Initialize-UdpWizard {
             param($sender, $eventArgs)
             $w = $script:Wizard
             if (-not $w.Running) { return }
-            $answer = [System.Windows.MessageBox]::Show('UDP is still running. If you close it now, the current step may be left half-done. Stop after the current step and close?', 'UDP', 'YesNo', 'Warning')
-            if ($answer -ne 'Yes') { $eventArgs.Cancel = $true; return }
+            if ($w.CloseWhenDone) {
+                $answer = [System.Windows.MessageBox]::Show('UDP is still finishing the current step. Close it right now anyway? The step is then cut off in the middle.', 'UDP', 'YesNo', 'Warning', 'No')
+                if ($answer -ne 'Yes' -and $w.Running) { $eventArgs.Cancel = $true }
+                return
+            }
+            $answer = [System.Windows.MessageBox]::Show("Stop UDP after the current step ($($w.Context.Sync.CurrentStep))?`r`n`r`nUDP lets this step finish, cleans up and then closes by itself. If a tool's window is open, close it when you are done with it. The steps that are left are not run.", 'UDP', 'YesNo', 'Question')
+            # The run can have finished while the question was on screen: "No" then leaves the results open.
+            if (-not $w.Running) { $eventArgs.Cancel = ($answer -ne 'Yes'); return }
+            $eventArgs.Cancel = $true
+            if ($answer -ne 'Yes') { return }
+            $w.CloseWhenDone = $true
             $w.Context.Sync.Aborted = $true
             if ($w.Context.Sync.Request) { Complete-UdpRequest -Answer 'abort' }
         })
@@ -877,6 +1119,12 @@ function Initialize-UdpWizard {
                 Write-UdpLog (Get-UdpStartupTimingText -Timing $timing) -Level Detail
             }
             Close-UdpSplash -Context $script:Wizard.Context
+            if (-not $script:Wizard.ContinueAsked) {
+                $script:Wizard.ContinueAsked = $true
+                # Not before the window is on screen: it would make UDP open more slowly.
+                Start-UdpAppWatch
+                Request-UdpContinue
+            }
         })
 
     Show-UdpPage -Index 0
@@ -892,9 +1140,13 @@ function Show-UdpWizard {
     $timer.Interval = [TimeSpan]::FromMilliseconds(200)
     $timer.Add_Tick({ Update-UdpFromSync })
     $timer.Start()
+    Start-UdpShowListener -Window $window -Context $Context
+    if (-not $Context.System.Internet) { Start-UdpInternetWatch }
 
     [void]$window.ShowDialog()
     $timer.Stop()
+    Stop-UdpInternetWatch
+    Stop-UdpBackground -Job $script:Wizard.AppWatch
 
     if ($script:Wizard.Runner) {
         $runner = $script:Wizard.Runner

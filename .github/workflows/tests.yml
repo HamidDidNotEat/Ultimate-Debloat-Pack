@@ -20,3 +20,8 @@ jobs:
       - name: Self-test (syntax, encoding, config, XAML, online sources)
         shell: powershell
         run: powershell.exe -NoProfile -ExecutionPolicy Bypass -STA -File tests\Test-UDP.ps1 -Online
+
+      - name: Failure tests (broken downloads, failing steps, restarts)
+        if: always()
+        shell: powershell
+        run: powershell.exe -NoProfile -ExecutionPolicy Bypass -STA -File tests\Test-Failures.ps1

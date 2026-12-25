@@ -75,12 +75,12 @@ With *Replace Edge with this browser on the taskbar* ticked (the default), UDP s
 
 ## Default apps: the new browser for every link and file type
 
-With *Make this browser the default for all its link and file types* ticked (the default), UDP sets Windows' **default associations policy**, the method [Microsoft documents for organisations](https://learn.microsoft.com/windows/client-management/mdm/policy-csp-applicationdefaults):
+On a PC that is joined to a company domain, with *Make this browser the default for all its link and file types* ticked, UDP sets Windows' **default associations policy**, the method [Microsoft documents for organisations](https://learn.microsoft.com/windows/client-management/mdm/policy-csp-applicationdefaults):
 
 - **The types:** UDP reads every link and file type the browser registers with Windows (its `Capabilities` key): the rows *Settings > Default apps* shows for it, for example `http`, `https`, `.htm`, `.html`, `.pdf`, `.svg`, `.webp`, `.xht`, `.xhtml`.
 - **What UDP writes:** the file `C:\ProgramData\UDP\DefaultAssociations.xml`, and the policy value `DefaultAssociationsConfiguration` in `HKLM\SOFTWARE\Policies\Microsoft\Windows\System`.
 - **Applied once:** every association carries `Suggested="true"`. Windows applies it once per `Version`, at your next sign-in, instead of at every sign-in, so you can still choose other default apps later. Running UDP again with the same browser keeps the `Version`, so your later choices stay; choosing another browser increases it.
-- **Requirements:** Windows 11 22H2 or later, on Pro, Enterprise or Education. The policy does not exist on Windows Home: there, and when the option is unticked, UDP opens *Settings > Default apps* at the end of the step and shows the two clicks needed.
+- **Requirements:** a PC joined to a company domain, with Windows 11 22H2 or later (Pro, Enterprise or Education). Windows ignores the policy on every other PC, also on Windows Pro. There, and when the option is unticked, UDP opens *Settings > Default apps* at the end of the step and shows the two clicks needed.
 - **Never forged:** UDP never writes Windows' protected `UserChoice` settings itself.
 - **Existing policies:** if a default associations policy is already set by someone else, UDP leaves it alone and opens Settings instead.
 

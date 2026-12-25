@@ -13,7 +13,7 @@ For security problems, do **not** open a public issue: see [SECURITY.md](SECURIT
 These rules are what makes UDP trustworthy. Pull requests that break them will not be merged.
 
 1. **Official sources only.** Never add a third-party binary or script to the repository. Every tool is downloaded at run time from its official source.
-2. **Every source lives in [`config/tools.json`](config/tools.json)**: URL, winget ID, expected signer, integrity method, license and homepage. Code reads it from there; no URL is hard-coded elsewhere.
+2. **Every source lives in [`config/tools.json`](config/tools.json)**: URL, winget ID, expected signer, integrity method, license and homepage. The apps UDP can put back are in [`config/apps.json`](config/apps.json). Code reads them from there; no URL is hard-coded elsewhere.
 3. **Verify before running.** Signed programs must pass `Test-UdpSignature` with the expected publisher. Unsigned files need a published checksum (release `SHA256SUMS`, GitHub asset digest or a pinned SHA256), and the exception is documented in `tools.json`.
 4. **Never invent IDs, flags or file formats.** Check every winget ID, extension ID, command-line switch and config format against the tool's official documentation or source.
 5. **No obfuscation.** Readable, commented code that anyone can audit. Avoid patterns that antivirus products flag (encoded commands, download-and-execute in memory).
@@ -28,12 +28,15 @@ Run the self-tests before every commit. They change nothing on the system:
 
 ```powershell
 powershell.exe -NoProfile -ExecutionPolicy Bypass -STA -File .\tests\Test-UDP.ps1 -Online
+powershell.exe -NoProfile -ExecutionPolicy Bypass -STA -File .\tests\Test-Failures.ps1
 ```
+
+`Test-Failures.ps1` checks what UDP does when something goes wrong (broken downloads, failing steps, a restart in the middle, apps that cannot be put back). `Test-UDP.ps1` checks the rest:
 
 | Switch | What it adds |
 |--------|--------------|
-| *(none)* | Syntax of every script, ASCII encoding, `tools.json`, helpers, every XAML page |
-| `-Online` | Downloads the pinned Edge script and the latest Win11Debloat release and checks that UDP still understands them |
+| *(none)* | Syntax of every script, ASCII encoding, `tools.json`, `apps.json`, helpers, every XAML page |
+| `-Online` | Downloads the pinned Edge script and the latest Win11Debloat release and checks that UDP still understands them; looks up every ID in `apps.json` |
 | `-DryRunSteps` | Runs every step in dry-run mode without the window (needs an elevated PowerShell) |
 
 The same tests run on every push and pull request ([Tests workflow](.github/workflows/tests.yml)).

@@ -29,7 +29,7 @@ BCU throws away a settings file that has no `MiscVersion` element, so a new file
 ## Integrity: a documented exception
 
 BCU's binaries are **not Authenticode-signed** (checked on v6.3), so UDP cannot verify a publisher signature. Instead:
-- **Portable:** UDP checks the SHA256 digest that GitHub publishes for the release file (the `digest` field of the release asset in the GitHub API). A mismatch skips the step.
+- **Portable:** UDP checks the SHA256 digest that GitHub publishes for the release file (the `digest` field of the release asset in the GitHub API). The version UDP was tested with (v6.3) is stored with its SHA256 in `config/tools.json`; UDP uses it when a newer one cannot be checked. A file that does not match is deleted and downloaded once more; if it fails again, the step is skipped.
 - **Installed:** winget checks the installer hash from its manifest.
 
 This exception is recorded in the `integrity.notes` of the `bcu` entry in `config/tools.json`.
@@ -53,6 +53,7 @@ This exception is recorded in the `integrity.notes` of the `bcu` entry in `confi
 - Microsoft Visual C++ Redistributables, .NET and DirectX runtimes
 - Microsoft Edge WebView2 Runtime (many apps need it)
 - Microsoft Edge itself (UDP removes it in a later step and keeps WebView2)
+- Microsoft 365 or Office, if you use Word, Excel, Outlook or OneNote
 - Game anti-cheat services (Easy Anti-Cheat, BattlEye, Riot Vanguard, ...), or games stop launching
 
 ## Why it runs third
@@ -63,4 +64,4 @@ This exception is recorded in the `integrity.notes` of the `bcu` entry in `confi
 
 ## How to undo
 
-Uninstalls cannot be undone by UDP. Reinstall the program, or use the System Restore point UDP created at the start.
+UDP notes what you uninstall. Start UDP and click [Put apps back](put-apps-back.md) on the first page to install a program again. It comes back like new, without its old settings. Or use the System Restore point UDP created at the start.

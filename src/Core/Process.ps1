@@ -2,6 +2,8 @@
 # - Invoke-UdpProcess: non-interactive tools, no visible window, output copied into the UDP log.
 # - Invoke-UdpInteractiveProcess: tools the user works with; UDP waits until they are closed and
 #   logs how long each one took to show its window and how long it stayed open.
+# UDP never waits in silence: when a program shows no sign of life for too long, the Run page says
+# so and offers to stop waiting.
 
 # Quotes one command-line argument so the target program receives it unchanged.
 function Format-UdpArgument {
@@ -32,7 +34,9 @@ function ConvertTo-UdpPlainText {
 function Read-UdpProcessOutput {
     param(
         [Parameter(Mandatory)][hashtable]$Reader,
-        [switch]$Final
+        [switch]$Final,
+        # Collects the lines, for a step that looks for something in them.
+        [System.Collections.ArrayList]$Lines
     )
 
     if (-not (Test-Path -LiteralPath $Reader.Path)) { return }
@@ -45,6 +49,11 @@ function Read-UdpProcessOutput {
         $buffer = New-Object byte[] ($stream.Length - $Reader.Position)
         $read = $stream.Read($buffer, 0, $buffer.Length)
         $Reader.Position += $read
+    }
+    catch {
+        # Another program (an antivirus) holds the file for a moment. The program that writes it is
+        # fine, so this must not fail the step: the next look reads everything from here on.
+        return
     }
     finally {
         if ($stream) { $stream.Dispose() }
@@ -73,6 +82,7 @@ function Read-UdpProcessOutput {
         if ($clean -match '^[\-\\|/\s]+$') { continue }
         if ($clean -match $script:UdpBlockCharPattern) { continue }
         Write-UdpLog "  $clean" -Level Detail
+        if ($null -ne $Lines) { [void]$Lines.Add($clean) }
     }
 }
 
@@ -81,7 +91,13 @@ function Invoke-UdpProcess {
         [Parameter(Mandatory)][string]$FilePath,
         [string[]]$ArgumentList,
         [string]$WorkingDirectory,
-        [string]$Label
+        [string]$Label,
+        # Text for the Run page while the program works.
+        [string]$Activity,
+        # Receives the lines the program prints.
+        [System.Collections.ArrayList]$Lines,
+        # After this long without any output, UDP offers to stop the program.
+        [int]$QuietSeconds = 420
     )
 
     if (-not $Label) { $Label = Split-Path -Leaf $FilePath }
@@ -113,18 +129,44 @@ function Invoke-UdpProcess {
     $process = Start-Process @startParams
     # Reading Handle once makes ExitCode available after the process ends (known PowerShell quirk).
     $null = $process.Handle
+    Start-UdpActivity
+    if ($Activity) { Set-UdpActivity -Text $Activity }
     $watch = [System.Diagnostics.Stopwatch]::StartNew()
 
     $readers = @(
         @{ Path = $outFile; Position = 0; Pending = '' },
         @{ Path = $errFile; Position = 0; Pending = '' }
     )
-    while (-not $process.HasExited) {
-        foreach ($reader in $readers) { Read-UdpProcessOutput -Reader $reader }
-        Start-Sleep -Milliseconds 300
+    $quiet = [System.Diagnostics.Stopwatch]::StartNew()
+    $offered = $false
+    try {
+        while (-not $process.HasExited) {
+            $seen = $readers[0].Position + $readers[1].Position
+            foreach ($reader in $readers) { Read-UdpProcessOutput -Reader $reader -Lines $Lines }
+            if ($readers[0].Position + $readers[1].Position -ne $seen) {
+                $quiet.Restart()
+                if ($offered) {
+                    $offered = $false
+                    if ($Activity) { Set-UdpActivity -Text $Activity } else { Stop-UdpActivity }
+                }
+            }
+            if ($quiet.Elapsed.TotalSeconds -ge $QuietSeconds) {
+                if (-not $offered) { Write-UdpLog "$Label has shown no sign of life for $(Format-UdpDuration $quiet.Elapsed); UDP keeps waiting unless you stop it." -Level Warning }
+                $offered = $true
+                Set-UdpActivity -Text "$Label has shown no sign of life for $([int][math]::Floor($quiet.Elapsed.TotalMinutes)) minutes. It may still be working. If you think it is stuck, stop it: UDP then goes on." -Button "Stop $Label"
+                if (Test-UdpActivityClicked) {
+                    Write-UdpLog "$Label was stopped by you." -Level Warning
+                    $process.Kill()
+                    [void]$process.WaitForExit(5000)
+                    break
+                }
+            }
+            Start-Sleep -Milliseconds 300
+        }
+        $process.WaitForExit()
     }
-    $process.WaitForExit()
-    foreach ($reader in $readers) { Read-UdpProcessOutput -Reader $reader -Final }
+    finally { Stop-UdpActivity }
+    foreach ($reader in $readers) { Read-UdpProcessOutput -Reader $reader -Final -Lines $Lines }
 
     Remove-Item -LiteralPath $outFile, $errFile, $inFile -Force -ErrorAction SilentlyContinue
 
@@ -133,6 +175,43 @@ function Invoke-UdpProcess {
     return $exitCode
 }
 
+# Asks a console program something and returns the text it prints, or nothing when it fails or takes
+# too long. Without a line in the log or on the Run page: for questions in the background, whose
+# answer can be long and is nobody else's business (a list of installed programs, for example).
+function Get-UdpProcessText {
+    param([Parameter(Mandatory)][string]$FilePath, [string[]]$ArgumentList, [int]$TimeoutSeconds = 90)
+
+    $start = New-Object System.Diagnostics.ProcessStartInfo($FilePath, (Join-UdpArguments -ArgumentList $ArgumentList))
+    $start.UseShellExecute = $false
+    $start.CreateNoWindow = $true
+    $start.RedirectStandardOutput = $true
+    $start.StandardOutputEncoding = [System.Text.Encoding]::UTF8
+    $process = $null
+    try {
+        $process = [System.Diagnostics.Process]::Start($start)
+        $text = $process.StandardOutput.ReadToEndAsync()
+        if (-not $text.Wait($TimeoutSeconds * 1000) -or -not $process.WaitForExit(5000)) {
+            $process.Kill()
+            Write-UdpLog "$(Split-Path -Leaf $FilePath) $($ArgumentList[0]) did not answer within $TimeoutSeconds seconds." -Level Detail
+            return $null
+        }
+        if ($process.ExitCode -ne 0) {
+            Write-UdpLog ("$(Split-Path -Leaf $FilePath) $($ArgumentList[0]) had no answer (code 0x{0:X8})." -f $process.ExitCode) -Level Detail
+            return $null
+        }
+        return $text.Result
+    }
+    catch {
+        Write-UdpLog "Could not ask $(Split-Path -Leaf $FilePath): $($_.Exception.Message)" -Level Detail
+        return $null
+    }
+    finally { if ($process) { $process.Dispose() } }
+}
+
+# Returns ExitCode, Shown (its window was seen) and Seconds (how long it was open).
+# $Label: the tool's name in messages; the program's file name if not given.
+# $OpenSeconds: how long the tool may take to show a window before UDP offers to stop waiting.
+# $GoneSeconds: the same for a tool whose window has gone while it keeps running.
 function Invoke-UdpInteractiveProcess {
     param(
         [Parameter(Mandatory)][string]$FilePath,
@@ -140,51 +219,100 @@ function Invoke-UdpInteractiveProcess {
         [string]$WorkingDirectory,
         # Some programs hand over to a second copy of themselves and exit; keep waiting while any
         # process with this name is still running.
-        [string]$WaitForProcessName
+        [string]$WaitForProcessName,
+        [string]$Label,
+        [int]$OpenSeconds = 30,
+        [int]$GoneSeconds = 20
     )
 
     $arguments = Join-UdpArguments -ArgumentList $ArgumentList
     Write-UdpLog "Starting: $FilePath $arguments" -Level Detail
     $name = Split-Path -Leaf $FilePath
+    if (-not $Label) { $Label = $name }
 
     $startParams = @{ FilePath = $FilePath; PassThru = $true; ErrorAction = 'Stop' }
     if ($arguments) { $startParams.ArgumentList = $arguments }
     if ($WorkingDirectory) { $startParams.WorkingDirectory = $WorkingDirectory }
 
+    $started = Get-Date
     $process = Start-Process @startParams
     $null = $process.Handle
     $watch = [System.Diagnostics.Stopwatch]::StartNew()
+    Start-UdpActivity
 
-    # Until the tool shows a window, look twice a second, so the log says how long it took to open.
     $shown = $false
-    $longWaitLogged = $false
-    while ($true) {
-        $others = @()
-        if ($WaitForProcessName) { $others = @(Get-Process -Name $WaitForProcessName -ErrorAction SilentlyContinue | ForEach-Object { $_.Id }) }
-        if ($process.HasExited -and $others.Count -eq 0) { break }
-        $seen = Test-UdpWindowShown -ProcessId (@($process.Id) + $others)
-        if ($null -eq $seen) {
-            Write-UdpLog "UDP cannot see the windows of $name here, so the log has no opening time for it." -Level Detail
-            break
+    $hadWindow = $false
+    $empty = 0
+    try {
+        # 1. Until the tool shows a window: look twice a second, so the log says how long it took to
+        #    open, and offer a way out if nothing appears.
+        $offered = $false
+        while ($true) {
+            $ids = @(Get-UdpOtherProcessIds -Name $WaitForProcessName)
+            if (-not $process.HasExited) { $ids += $process.Id }
+            if ($ids.Count -eq 0) {
+                # A tool that restarts itself is gone for a moment between its two copies.
+                $empty++
+                if (-not $WaitForProcessName -or $empty -ge 4) { break }
+                Start-Sleep -Milliseconds 400
+                continue
+            }
+            $empty = 0
+            if (-not $hadWindow) { $hadWindow = Test-UdpProcessWindow -ProcessId $ids }
+            $seen = Test-UdpWindowShown -ProcessId $ids
+            # UI Automation did not answer: a process that has a window is good enough.
+            if ($null -eq $seen) { $seen = $hadWindow }
+            if ($seen) {
+                $shown = $true
+                Write-UdpLog "$name showed its window after $(Format-UdpDuration $watch.Elapsed)" -Level Detail
+                break
+            }
+            if ($watch.Elapsed.TotalSeconds -ge $OpenSeconds) {
+                if (-not $offered) { Write-UdpLog "$name has not shown a window after $OpenSeconds seconds; UDP keeps waiting for it unless you stop it." -Level Info }
+                $offered = $true
+                Set-UdpActivity -Text "$Label has not opened its window yet. It may still be starting. If nothing appears, stop waiting: UDP closes it and goes on with the next step." -Button 'Stop waiting'
+            }
+            $closing = $script:UdpLogContext.Sync.Aborted
+            if ((Test-UdpActivityClicked) -or $closing) {
+                Stop-UdpStartedProcess -Process $process -Name $WaitForProcessName -Since $started
+                if ($closing) { throw (New-Object System.OperationCanceledException('Not finished: UDP was being closed.')) }
+                throw "$Label did not open a window and was closed."
+            }
+            Start-Sleep -Milliseconds 500
         }
-        if ($seen) {
-            $shown = $true
-            Write-UdpLog "$name showed its window after $(Format-UdpDuration $watch.Elapsed)" -Level Detail
-            break
-        }
-        if (-not $longWaitLogged -and $watch.Elapsed.TotalSeconds -ge 30) {
-            $longWaitLogged = $true
-            Write-UdpLog "$name has not shown a window after 30 seconds; UDP keeps waiting for it." -Level Info
-        }
-        Start-Sleep -Milliseconds 500
-    }
+        Stop-UdpActivity
 
-    $process.WaitForExit()
-    if ($WaitForProcessName) {
-        while (Get-Process -Name $WaitForProcessName -ErrorAction SilentlyContinue) {
-            Start-Sleep -Seconds 1
+        # If the PC restarts from here on, this tool was in your hands: a continued run leaves it out.
+        if ($shown -and $script:UdpLogContext.CurrentStepId) { Set-UdpRunRecordStep -Context $script:UdpLogContext -Id $script:UdpLogContext.CurrentStepId -Status 'Opened' }
+
+        # 2. Until it is closed. A tool can also close its window and stay behind without one (in the
+        #    notification area, for example), and UDP must not wait for that forever.
+        $gone = [System.Diagnostics.Stopwatch]::StartNew()
+        while ($true) {
+            $ids = @(Get-UdpOtherProcessIds -Name $WaitForProcessName)
+            if (-not $process.HasExited) { $ids += $process.Id }
+            if ($ids.Count -eq 0) {
+                $empty++
+                if (-not $WaitForProcessName -or $empty -ge 4) { break }
+                Start-Sleep -Milliseconds 400
+                continue
+            }
+            $empty = 0
+            if (Test-UdpProcessWindow -ProcessId $ids) {
+                if ($gone.Elapsed.TotalSeconds -ge $GoneSeconds) { Stop-UdpActivity }
+                $gone.Restart()
+            }
+            elseif ($gone.Elapsed.TotalSeconds -ge $GoneSeconds) {
+                Set-UdpActivity -Text "$Label has no window any more but is still running. If you are done with it, go on with the next step." -Button 'Go on'
+                if (Test-UdpActivityClicked) {
+                    Write-UdpLog "$name was still running without a window; you chose to go on." -Level Info
+                    break
+                }
+            }
+            Start-Sleep -Milliseconds 500
         }
     }
+    finally { Stop-UdpActivity }
 
     $open = Format-UdpDuration $watch.Elapsed
     if ($shown) { Write-UdpLog "$name was closed; it was open for $open" -Level Detail }
@@ -193,7 +321,47 @@ function Invoke-UdpInteractiveProcess {
     # Bring UDP's window back in front, so the next guide or step is not hidden behind other windows.
     $sync = $script:UdpLogContext.Sync
     if ($sync) { $sync.BringToFront = $true }
-    return $process.ExitCode
+    $exitCode = 0
+    if ($process.HasExited) { $exitCode = $process.ExitCode }
+    return [pscustomobject]@{ ExitCode = $exitCode; Shown = ($shown -or $hadWindow); Seconds = $watch.Elapsed.TotalSeconds }
+}
+
+# The result of a step whose tool you used yourself. A tool that ended at once without ever showing
+# a window did not work, whatever its exit code says.
+function New-UdpToolResult {
+    param([Parameter(Mandatory)]$Run, [Parameter(Mandatory)][string]$Name, [string]$Note = '')
+    if (-not $Run.Shown -and $Run.Seconds -lt 15) {
+        return New-UdpStepResult -Status Failed -Message "$Name ended after $([int][math]::Ceiling($Run.Seconds)) seconds without showing a window (exit code $($Run.ExitCode)). Your antivirus may have blocked it: look at its messages, then try this step again."
+    }
+    return New-UdpStepResult -Status Success -Message "$Name was opened and closed.$Note"
+}
+
+function Get-UdpOtherProcessIds {
+    param([string]$Name)
+    if (-not $Name) { return @() }
+    return @(Get-Process -Name $Name -ErrorAction SilentlyContinue | ForEach-Object { $_.Id })
+}
+
+# Closes a program UDP started, and the copies of it that appeared since. A copy that was already
+# open before is yours and stays.
+function Stop-UdpStartedProcess {
+    param($Process, [string]$Name, [datetime]$Since)
+    try { if (-not $Process.HasExited) { $Process.Kill() } }
+    catch { Write-UdpLog "Could not close process $($Process.Id): $($_.Exception.Message)" -Level Warning }
+    if (-not $Name) { return }
+    foreach ($copy in @(Get-Process -Name $Name -ErrorAction SilentlyContinue)) {
+        try { if ($copy.StartTime -ge $Since) { $copy.Kill() } } catch { }
+    }
+}
+
+# True when one of these processes has a window, minimized or not. Much lighter than
+# Test-UdpWindowShown, so it can be asked the whole time a tool is open.
+function Test-UdpProcessWindow {
+    param([int[]]$ProcessId)
+    foreach ($process in @(Get-Process -Id $ProcessId -ErrorAction SilentlyContinue)) {
+        if ($process.MainWindowHandle -ne [IntPtr]::Zero) { return $true }
+    }
+    return $false
 }
 
 # True when one of these processes shows a window a person can see: a top-level window on screen

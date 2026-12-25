@@ -152,10 +152,8 @@ function Invoke-UdpEdgeRemoval {
 
     $folder = New-UdpWorkFolder -Context $Context -Name 'edge'
     $scriptPath = Join-Path $folder $tool.name
-    Invoke-UdpDownload -Uri $tool.url -OutFile $scriptPath | Out-Null
-    if (-not (Test-UdpFileHash -Path $scriptPath -ExpectedSha256 $tool.sha256)) {
-        return New-UdpStepResult -Status Skipped -Message "$($tool.name) does not match the SHA256 pinned in config/tools.json; skipped for safety."
-    }
+    try { Get-UdpCheckedFile -Uri $tool.url -OutFile $scriptPath -Label $tool.name -Sha256 $tool.sha256 | Out-Null }
+    catch [System.Security.SecurityException] { return New-UdpStepResult -Status Skipped -Message $_.Exception.Message }
 
     $powershell = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
     $arguments = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $scriptPath)
@@ -173,6 +171,7 @@ function Invoke-UdpEdgeRemoval {
     $timeout = 300
     if ($exitCode -ne 0) { $timeout = 15 }
     $edgeGone = Wait-UdpEdgeRemoved -TimeoutSeconds $timeout
+    Stop-UdpActivity
 
     $installerLog = Get-UdpEdgeInstallerLog -Since $started
     if ($installerLog -and -not $edgeGone) { Write-UdpEdgeInstallerLog -Path $installerLog }
@@ -229,6 +228,7 @@ function Wait-UdpEdgeRemoved {
         if (-not $announced) {
             $wait = if ($TimeoutSeconds -ge 120) { "$([int]($TimeoutSeconds / 60)) minutes" } else { "$TimeoutSeconds seconds" }
             Write-UdpLog "Waiting for Edge's own uninstaller to finish (up to $wait): $(Get-UdpEdgeLeftoverText)" -Level Info
+            Set-UdpActivity -Text "Waiting for Edge's own uninstaller to finish. This can take up to $wait."
             $announced = $true
         }
         Start-Sleep -Seconds 3

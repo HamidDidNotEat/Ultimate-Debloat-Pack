@@ -64,12 +64,7 @@ function Install-UdpBrowserDirect {
 
     $folder = New-UdpWorkFolder -Context $Context -Name 'browser'
     $installer = Join-Path $folder $Browser.direct.fileName
-    Invoke-UdpDownload -Uri $Browser.direct.url -OutFile $installer | Out-Null
-
-    $check = Test-UdpSignature -Path $installer -ExpectedSigner $Browser.integrity.expectedSigner
-    if (-not $check.Valid) {
-        throw (New-Object System.Security.SecurityException("The $($Browser.name) installer failed the signature check ($($check.Reason)); skipped for safety."))
-    }
+    Get-UdpCheckedFile -Uri $Browser.direct.url -OutFile $installer -Label $Browser.name -Signer $Browser.integrity.expectedSigner | Out-Null
 
     if ($installer -like '*.msi') {
         $msiexec = Join-Path $env:SystemRoot 'System32\msiexec.exe'
@@ -320,7 +315,7 @@ function Get-UdpBrowserShortcut {
     param($Browser)
     $targets = @($Browser.exePaths | ForEach-Object { (Expand-UdpPath $_).ToLowerInvariant() })
     $shell = New-Object -ComObject WScript.Shell
-    foreach ($folder in @([Environment]::GetFolderPath('CommonPrograms'), [Environment]::GetFolderPath('Programs'))) {
+    foreach ($folder in @([Environment]::GetFolderPath('CommonPrograms'), [Environment]::GetFolderPath('Programs')) | Where-Object { $_ }) {
         foreach ($file in (Get-ChildItem -LiteralPath $folder -Filter '*.lnk' -File -ErrorAction SilentlyContinue)) {
             $target = [string]$shell.CreateShortcut($file.FullName).TargetPath
             if ($targets -contains $target.ToLowerInvariant()) { return $file.FullName }
@@ -424,6 +419,8 @@ function Test-UdpDefaultAssociationsSupported {
         return New-UdpAvailability $false 'needs Windows Pro, Enterprise or Education (this PC runs Windows Home)'
     }
     if ([int]$Context.System.Build -lt 22621) { return New-UdpAvailability $false 'needs Windows 11 version 22H2 or later' }
+    # Windows' own description of the policy: it is applied "if the client machine is domain-joined".
+    if (-not $Context.System.DomainJoined) { return New-UdpAvailability $false 'only works on PCs that are joined to a company domain' }
     return New-UdpAvailability $true
 }
 
@@ -554,7 +551,7 @@ function Invoke-UdpBrowser {
     else {
         $installed = $false
         if (Get-UdpWingetPath) {
-            $install = Install-UdpWingetPackage -Context $Context -Id $browser.winget
+            $install = Install-UdpWingetPackage -Context $Context -Id $browser.winget -Label $browser.name
             $installed = $install.Success
             if (-not $installed) { Write-UdpLog "winget could not install $($browser.name) (exit code $($install.ExitCode)); trying the official direct download." -Level Warning }
         }
@@ -609,5 +606,6 @@ function Invoke-UdpBrowser {
             (New-UdpButton 'continue' 'Continue' -Primary)) | Out-Null
     }
 
+    if ($Context.DryRun) { return New-UdpStepResult -Status Success -Message "Dry run: nothing installed or changed for $($browser.name)." }
     return New-UdpStepResult -Status Success -Message ($notes -join ' ')
 }

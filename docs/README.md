@@ -11,6 +11,7 @@
 | [Autoruns](autoruns.md) | How to review startup entries safely |
 | [Order of operations](order-of-operations.md) | Why the steps run in this order, failures, the single restart |
 | [Before/after report](before-after-report.md) | What is measured, when, and how fair the comparison is |
+| [Put apps back](put-apps-back.md) | What UDP notes when something is uninstalled, where apps come back from, Microsoft 365 and OneNote |
 | [Undo guide](undo.md) | System Restore and how to undo each tool |
 
 Back to the [main README](../README.md).

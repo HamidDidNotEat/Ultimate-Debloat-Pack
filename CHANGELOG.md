@@ -4,6 +4,39 @@ All notable changes to Ultimate Debloat Pack are listed here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **Put apps back.** UDP now notes every app and program that gets uninstalled, by its own tools or in another way. *Put apps back* on the first page lists them and installs the ticked ones again from their official source.
+  - Common apps that are missing on the PC are offered too, such as Microsoft 365, OneNote, the Microsoft Store, WebView2 or the Xbox parts that games need. This helps when something was uninstalled before UDP kept a list.
+  - The old "OneNote for Windows 10", which can only show notes since October 2025, comes back as today's OneNote. Microsoft 365 comes back with the same edition and languages.
+  - See [docs/put-apps-back.md](docs/put-apps-back.md).
+- **You choose which apps go.** With Win11Debloat's recommended settings, UDP now shows the recommended apps it finds on this PC, each with a tick box, before anything is removed. The page used to say "games, news, weather and similar", but the list also has Clock, Sticky Notes, To Do, Teams, Spotify and others.
+- **A run can be continued.** UDP saves every step as it goes. If Windows restarts in the middle, UDP opens again after the sign-in and offers to do the steps that are left.
+- **"Try again"** when a step or the restore point fails.
+- **Progress and a way out.** The Run page shows how far a download is, with a button to skip it. If a tool opens no window, or shows no sign of life, UDP offers to stop waiting.
+- **New result "Partial"** for a step that finished although some of its changes did not work. UDP names the apps that are still there.
+- `tests/Test-Failures.ps1` checks all of this with a small web server that misbehaves on purpose.
+
+### Fixed
+
+- **Downloads that broke off were taken for complete**, failed the safety check, and the tool was skipped. A file now counts only when every byte has arrived; a broken download continues where it stopped, a server that is silent for 30 seconds is asked again, and a damaged file is downloaded once more.
+- **GitHub's limit of 60 requests an hour** could stop Win11Debloat, Bulk Crap Uninstaller and the start command. The latest versions are now found without it.
+- **The start command** no longer falls back to an unchecked copy of the main branch, tries again when a download fails, and uses a new folder for every start.
+- **winget errors that pass by themselves** are tried once more.
+- **Win11Debloat's own window never opened** on PCs without winget.
+- **Two open UDPs deleted each other's files.** Only one can be open now.
+- **No internet at the start** switched the steps off for good. They now come back as soon as the PC is online, and the summary names the ones that are waiting.
+- **Two runs before one restart:** the before/after report only showed what the second one changed. It now shows both.
+- **Default browser:** the policy UDP used only works on PCs joined to a company domain, so on other PCs nothing happened. UDP opens Settings there.
+- ShutUp10++'s guide warns about its "Restart Windows" button.
+- A double-click on Next could start the run. The window did not fit small screens. Bulk Crap Uninstaller could not be unpacked under some user names. Closing UDP during a run skipped the cleanup. The revert left empty registry keys behind. A dry run said that the browser was installed. A button pressed twice could answer the next question too, so a tool was skipped by itself.
+
+### Changed
+
+- `C:\ProgramData\UDP` can only be changed by administrators, because UDP starts from there after a restart.
+- The one-time task is now called `\UDP\Open UDP after the restart` and is created when a run starts.
+- A tool that ends at once without showing a window counts as failed.
+
 ## [0.1.19] - 2026-12-05
 
 ### Changed
@@ -206,7 +239,11 @@ Found during the first virtual machine test, planned for the next releases:
 - Edge removal can report "Failed" although Edge was removed: the result is checked before Edge's own uninstaller has finished.
 - Edge shortcuts (desktop, Start menu) stay behind after Edge removal and open an empty window.
 
-[Unreleased]: https://github.com/HamidDidNotEat/Ultimate-Debloat-Pack/compare/v0.1.15...HEAD
+[Unreleased]: https://github.com/HamidDidNotEat/Ultimate-Debloat-Pack/compare/v0.1.19...HEAD
+[0.1.19]: https://github.com/HamidDidNotEat/Ultimate-Debloat-Pack/compare/v0.1.18...v0.1.19
+[0.1.18]: https://github.com/HamidDidNotEat/Ultimate-Debloat-Pack/compare/v0.1.17...v0.1.18
+[0.1.17]: https://github.com/HamidDidNotEat/Ultimate-Debloat-Pack/compare/v0.1.16...v0.1.17
+[0.1.16]: https://github.com/HamidDidNotEat/Ultimate-Debloat-Pack/compare/v0.1.15...v0.1.16
 [0.1.15]: https://github.com/HamidDidNotEat/Ultimate-Debloat-Pack/compare/v0.1.14...v0.1.15
 [0.1.14]: https://github.com/HamidDidNotEat/Ultimate-Debloat-Pack/compare/v0.1.13...v0.1.14
 [0.1.13]: https://github.com/HamidDidNotEat/Ultimate-Debloat-Pack/compare/v0.1.12...v0.1.13

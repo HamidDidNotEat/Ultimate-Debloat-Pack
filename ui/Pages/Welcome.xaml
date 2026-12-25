@@ -6,6 +6,21 @@
         <TextBlock Style="{StaticResource PageSubtitle}"
                    Text="UDP runs a set of well-known debloat and privacy tools for you, one after another, from their official sources. Each page explains one tool and lets you choose what it does."/>
 
+        <Border Style="{StaticResource InfoBox}" Margin="0,0,0,10">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+                <StackPanel VerticalAlignment="Center">
+                    <TextBlock Text="Is an app missing?" Style="{StaticResource SectionTitle}" Margin="0,0,0,2"/>
+                    <TextBlock x:Name="PutBackText" Style="{StaticResource Body}" Margin="0"/>
+                </StackPanel>
+                <Button x:Name="PutBackButton" Grid.Column="1" Content="Put apps back" Style="{StaticResource SecondaryButton}"
+                        Margin="16,0,0,0" VerticalAlignment="Center"/>
+            </Grid>
+        </Border>
+
         <Border Style="{StaticResource Card}">
             <StackPanel>
                 <TextBlock Text="What UDP does" Style="{StaticResource SectionTitle}" Margin="0,0,0,4"/>
@@ -61,7 +76,7 @@
         </StackPanel>
 
         <TextBlock Style="{StaticResource Muted}" Margin="0,4,0,8"
-                   Text="UDP keeps a small file, C:\ProgramData\UDP\state.json. Please do not delete it: UDP needs it to undo the browser policies it set and to show your before/after report."/>
+                   Text="UDP keeps a few small files in C:\ProgramData\UDP. Please do not delete them: UDP needs them to undo the browser policies it set, to continue a run that was cut off, to show your before/after report and to know which apps were uninstalled."/>
 
         <CheckBox x:Name="AgreeCheck" Margin="0,8,0,0" FontWeight="SemiBold">
             <TextBlock TextWrapping="Wrap" Text="I have read the disclaimer and I use UDP at my own risk."/>

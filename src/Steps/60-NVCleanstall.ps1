@@ -70,7 +70,7 @@ function Install-UdpNVCleanstallManually {
     if (-not $check.Valid) {
         throw (New-Object System.Security.SecurityException("The selected file failed the signature check ($($check.Reason)); it was not run."))
     }
-    Invoke-UdpInteractiveProcess -FilePath $file | Out-Null
+    Invoke-UdpInteractiveProcess -FilePath $file -Label 'The NVCleanstall installer' | Out-Null
     return $true
 }
 
@@ -90,7 +90,7 @@ function Invoke-UdpNVCleanstall {
         Write-UdpLog 'NVCleanstall is already installed.' -Level Info
     }
     else {
-        $install = Install-UdpWingetPackage -Context $Context -Id $tool.winget
+        $install = Install-UdpWingetPackage -Context $Context -Id $tool.winget -Label $tool.name
         $exe = Find-UdpNVCleanstallExe -Tool $tool
         if (-not $install.Success -or -not $exe) {
             try {
@@ -111,6 +111,6 @@ function Invoke-UdpNVCleanstall {
         (New-UdpButton 'skip' 'Skip this step'))
     if ($answer -ne 'launch') { return New-UdpStepResult -Status Skipped -Message 'Skipped by you. NVCleanstall stays installed for later driver updates.' }
 
-    Invoke-UdpInteractiveProcess -FilePath $exe -WorkingDirectory (Split-Path -Parent $exe) -WaitForProcessName $tool.processName | Out-Null
-    return New-UdpStepResult -Status Success -Message 'NVCleanstall was opened and closed. It stays installed so you can use it for future driver updates.'
+    $run = Invoke-UdpInteractiveProcess -FilePath $exe -Label 'NVCleanstall' -WorkingDirectory (Split-Path -Parent $exe) -WaitForProcessName $tool.processName
+    return New-UdpToolResult -Run $run -Name 'NVCleanstall' -Note ' It stays installed so you can use it for future driver updates.'
 }

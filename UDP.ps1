@@ -15,9 +15,10 @@
     Remove the browser policies UDP created (extensions, taskbar, default apps), then exit.
     No wizard is shown.
 
-.PARAMETER Report
-    Show the before/after report. UDP starts itself with this switch once after the restart (a
-    one-time task); it then waits until Windows has settled and measures the PC again.
+.PARAMETER AfterRestart
+    UDP starts itself with this switch once after a restart (a one-time task). After a finished run it
+    waits until Windows has settled, measures the PC again and shows the before/after report. After a
+    run that the restart interrupted, it opens the wizard and offers to continue.
 
 .EXAMPLE
     .\UDP.ps1
@@ -30,7 +31,8 @@
 param(
     [switch]$DryRun,
     [switch]$RevertBrowserPolicies,
-    [switch]$Report
+    [Alias('Report')]
+    [switch]$AfterRestart
 )
 
 $ErrorActionPreference = 'Continue'
@@ -43,11 +45,11 @@ $UdpScript = $PSCommandPath
 $UdpRoot = $PSScriptRoot
 $WindowsPowerShell = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
 
-function Show-UdpStartupError {
-    param([string]$Message)
+function Show-UdpStartupMessage {
+    param([string]$Message, [string]$Icon = 'Error')
     try {
         Add-Type -AssemblyName PresentationFramework
-        [System.Windows.MessageBox]::Show($Message, 'UDP', 'OK', 'Error') | Out-Null
+        [System.Windows.MessageBox]::Show($Message, 'UDP', 'OK', $Icon) | Out-Null
     }
     catch {
         Write-Host $Message -ForegroundColor Red
@@ -70,12 +72,12 @@ if (-not ($isAdmin -and $isDesktop -and $isSta)) {
     $arguments += @('-File', "`"$UdpScript`"")
     if ($DryRun) { $arguments += '-DryRun' }
     if ($RevertBrowserPolicies) { $arguments += '-RevertBrowserPolicies' }
-    if ($Report) { $arguments += '-Report' }
+    if ($AfterRestart) { $arguments += '-AfterRestart' }
     try {
         Start-Process -FilePath $WindowsPowerShell -ArgumentList ($arguments -join ' ') -Verb RunAs -ErrorAction Stop
     }
     catch {
-        Show-UdpStartupError "UDP needs administrator rights to run.`r`n`r`n$($_.Exception.Message)"
+        Show-UdpStartupMessage "UDP needs administrator rights to run.`r`n`r`n$($_.Exception.Message)"
         exit 1
     }
     exit 0
@@ -96,7 +98,20 @@ if ([Environment]::CommandLine -like '*UDP.ps1*') {
     try { $UdpTiming.ProcessStart = (Get-Process -Id $PID).StartTime } catch { }
 }
 
-# ---------------------------------------------------------------- 2. Show that UDP is starting
+# ---------------------------------------------------------------- 2. Only one UDP at a time
+. (Join-Path $UdpRoot 'src\Core\Instance.ps1')
+$UdpInstance = Enter-UdpInstance
+if (-not $UdpInstance) {
+    if ($RevertBrowserPolicies) {
+        Write-Host 'UDP is open. Close it first, then run this again.' -ForegroundColor Yellow
+        exit 1
+    }
+    Request-UdpInstanceWindow
+    if (-not $AfterRestart) { Show-UdpStartupMessage "UDP is already open, so it was not started a second time.`r`n`r`nIts window should be in front now. If you do not see it, click UDP in the taskbar." -Icon 'Information' }
+    exit 0
+}
+
+# ---------------------------------------------------------------- 3. Show that UDP is starting
 # The console is hidden, and loading UDP and checking the PC take a few seconds (longer on a new or
 # busy PC), so a small window says UDP is starting until its own window or the report appears.
 $UdpSplash = $null
@@ -104,7 +119,7 @@ if (-not $RevertBrowserPolicies) {
     try {
         . (Join-Path $UdpRoot 'src\UI\Splash.ps1')
         $splashText = 'Starting... checking this PC'
-        if ($Report) { $splashText = 'Preparing your before/after report...' }
+        if ($AfterRestart) { $splashText = 'Welcome back...' }
         $UdpSplash = Show-UdpSplash -Root $UdpRoot -Text $splashText
         $UdpTiming.Splash = [DateTime]::Now
     }
@@ -113,7 +128,7 @@ if (-not $RevertBrowserPolicies) {
     }
 }
 
-# ---------------------------------------------------------------- 3. Load UDP
+# ---------------------------------------------------------------- 4. Load UDP
 foreach ($folder in 'src\Core', 'src\Steps', 'src\UI') {
     foreach ($file in (Get-ChildItem -Path (Join-Path $UdpRoot $folder) -Filter '*.ps1' | Sort-Object Name)) {
         . $file.FullName
@@ -131,6 +146,14 @@ $context = @{
     Win11DebloatRelease = $null
     # The "UDP is starting" window; closed when the wizard or the report window is first drawn.
     Splash  = $UdpSplash
+    # The marks of this UDP (src\Core\Instance.ps1).
+    Instance = $UdpInstance
+    # The run as it is remembered in state.json, while one is in progress (src\Core\RunRecord.ps1).
+    RunRecord = $null
+    # For the list of installed and uninstalled apps (src\Core\Apps.ps1): one thread at a time works
+    # with it, and tools that UDP installs for one run only do not belong on it.
+    AppLock  = New-Object object
+    OwnTools = New-Object System.Collections.ArrayList
 }
 
 try {
@@ -146,14 +169,24 @@ try {
         exit 0
     }
 
-    if ($Report) {
+    # This folder holds the files UDP starts from after a restart and what it needs to undo things.
+    try { Protect-UdpFolder -Path (Join-Path $env:ProgramData 'UDP') }
+    catch { Write-UdpLog "Could not protect UDP's data folder: $($_.Exception.Message)" -Level Warning }
+
+    if (Test-UdpRunCutOff -LastRun (Get-UdpState).LastRun) {
+        # The wizard offers to continue the run. It has come back, so the task has done its work.
+        Unregister-UdpRestartTask -Context $context
+    }
+    elseif ($AfterRestart) {
         Show-UdpReportMode -Context $context
         exit 0
     }
 
     # From here on, log lines go to the window's log panel (and to the log file).
     $context.Sync = New-UdpSync
-    if (-not (Test-Path -LiteralPath $context.WorkDir)) { New-Item -ItemType Directory -Path $context.WorkDir -Force | Out-Null }
+    # No other UDP is open, so anything in here was left by one that was cut off.
+    if (Test-Path -LiteralPath $context.WorkDir) { Remove-Item -LiteralPath $context.WorkDir -Recurse -Force -ErrorAction SilentlyContinue }
+    New-Item -ItemType Directory -Path $context.WorkDir -Force | Out-Null
 
     Write-UdpLog 'Checking this PC' -Level Info
     $context.System = Get-UdpSystemInfo
@@ -171,7 +204,7 @@ catch {
         Write-UdpLog ($_ | Out-String).Trim() -Level Error
         $message += "`r`n`r`nLog file: $($context.LogFile)"
     }
-    Show-UdpStartupError $message
+    Show-UdpStartupMessage $message
     exit 1
 }
 finally {
@@ -179,5 +212,8 @@ finally {
     if ($context.WorkDir -and (Test-Path -LiteralPath $context.WorkDir)) {
         Remove-Item -LiteralPath $context.WorkDir -Recurse -Force -ErrorAction SilentlyContinue
     }
+    # Started from the copy kept for the restart: it goes too, unless it is needed once more.
+    if ($context.Config -and (Test-UdpRunsFromCopy -Context $context) -and -not (Test-UdpRestartTask)) { Remove-UdpAppCopy }
+    Exit-UdpInstance -Instance $UdpInstance
 }
 exit 0

@@ -46,7 +46,8 @@ A list of Windows privacy settings. Each row has a switch: green means the prote
 1. Click the "Actions" menu at the top, then "Apply only recommended settings".
 2. If ShutUp10++ asks to create a system restore point, click No: UDP already created one.
 3. Optional: read the yellow items one by one and switch on the ones you understand. Leave the red ones alone.
-4. Close ShutUp10++ with the X in the top-right corner.
+4. Close ShutUp10++ with the X in the top-right corner. If it offers its Premium edition, click "No, thanks".
+5. If it then says that a restart is needed, do NOT click "Restart Windows": close that message. UDP restarts once, at the end.
 
 ## Do I need to save?
 No. Each switch is applied as soon as you click it. There is no Save button.
@@ -95,6 +96,6 @@ function Invoke-UdpShutUp10 {
         (New-UdpButton 'skip' 'Skip this step'))
     if ($answer -ne 'launch') { return New-UdpStepResult -Status Skipped -Message 'Skipped by you.' }
 
-    Invoke-UdpInteractiveProcess -FilePath $exe -ArgumentList $arguments -WaitForProcessName ([System.IO.Path]::GetFileNameWithoutExtension($exe)) | Out-Null
-    return New-UdpStepResult -Status Success -Message 'ShutUp10++ was opened and closed.'
+    $run = Invoke-UdpInteractiveProcess -FilePath $exe -ArgumentList $arguments -Label 'ShutUp10++' -WaitForProcessName ([System.IO.Path]::GetFileNameWithoutExtension($exe))
+    return New-UdpToolResult -Run $run -Name 'ShutUp10++'
 }

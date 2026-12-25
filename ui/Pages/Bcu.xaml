@@ -22,7 +22,7 @@
                            Text="Removing the wrong program can break hardware or games. Before BCU opens, UDP shows what not to remove: drivers, Visual C++ / .NET / DirectX runtimes, WebView2, Edge itself (removed later by UDP) and game anti-cheat services."/>
                 <TextBlock Text="How to undo" Style="{StaticResource SectionTitle}"/>
                 <TextBlock Style="{StaticResource Body}"
-                           Text="Uninstalls cannot be undone by UDP. Use the restore point created at the start, or reinstall the program."/>
+                           Text="UDP notes what you uninstall. If you miss a program later, start UDP again and click &quot;Put apps back&quot; on the first page. It comes back like new, without its old settings. The restore point created at the start undoes more, but everything at once."/>
                 <TextBlock Text="Why it runs here" Style="{StaticResource SectionTitle}"/>
                 <TextBlock Style="{StaticResource Body}"
                            Text="After Win11Debloat, so the list is already shorter. Before the new browser is installed, so it cannot be removed by mistake. Startup entries are reviewed later in Autoruns, so BCU's startup manager is not needed."/>

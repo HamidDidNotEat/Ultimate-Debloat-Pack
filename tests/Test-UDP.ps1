@@ -4,13 +4,15 @@
 
 .DESCRIPTION
     Always: parses every .ps1 file, checks that source files are plain ASCII (Windows PowerShell 5.1
-    reads files without a BOM as ANSI), validates config/tools.json, loads every XAML page and
-    runs small unit checks.
+    reads files without a BOM as ANSI), validates config/tools.json and config/apps.json, loads every
+    XAML page and runs small unit checks.
     -Online: also downloads the pinned UninstallEdge.ps1, the latest Win11Debloat release, BCU's
-    settings code and Chromium's ApplicationLocaleValue policy definition to check that UDP still
-    understands them.
+    settings code, Chromium's ApplicationLocaleValue policy definition and Microsoft's Office setup to
+    check that UDP still understands them, and looks up every ID in config/apps.json. Nothing of it
+    is started.
     -DryRunSteps: also runs every step in dry-run mode without the window (needs administrator
     rights because Win11Debloat -WhatIf does).
+    What UDP does when something goes wrong is checked by Test-Failures.ps1.
 
     Run with Windows PowerShell 5.1:
       powershell.exe -NoProfile -ExecutionPolicy Bypass -STA -File tests\Test-UDP.ps1 [-Online] [-DryRunSteps]
@@ -21,6 +23,8 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+# As UDP.ps1 does: PowerShell 7's modules, inherited when it started this, do not work here.
+$env:PSModulePath = (@($env:PSModulePath -split ';' | Where-Object { $_ -like '*WindowsPowerShell*' }) + (Join-Path $PSHOME 'Modules') | Select-Object -Unique) -join ';'
 $root = Split-Path -Parent $PSScriptRoot
 $failures = New-Object System.Collections.ArrayList
 
@@ -96,6 +100,36 @@ foreach ($step in Get-UdpStepCatalog) {
 }
 Assert-Udp (($catalogIds -join ',') -eq 'win11debloat,shutup10,bcu,browser,edge,nvcleanstall,autoruns') 'Steps are in the required order'
 
+Write-Host 'config/apps.json'
+$appsConfig = $context.Config.apps
+$knownApps = @($appsConfig.apps)
+Assert-Udp ($knownApps.Count -ge 20 -and @($knownApps | ForEach-Object { $_.name } | Select-Object -Unique).Count -eq $knownApps.Count) "apps.json lists $($knownApps.Count) apps, each name once"
+$badApps = @($knownApps | Where-Object {
+        $app = $_
+        $ways = @('store', 'winget', 'office' | Where-Object { $app.$_ })
+        -not $app.name -or $ways.Count -ne 1 -or
+        ($app.store -and $app.store -notmatch '^(9[A-Z0-9]{11}|XP[A-Z0-9]{12})$') -or
+        ($app.winget -and ($app.winget -notmatch '^\w+(\.[\w+]+)+$' -or -not $app.page)) -or
+        # Without one of these UDP could not tell whether it is installed.
+        -not ($app.packages -or $app.program -or $app.appPath) -or
+        ($app.replaces -and -not $app.replacesNote)
+    } | ForEach-Object { $_.name })
+Assert-Udp ($badApps.Count -eq 0) "Every app in apps.json has one source, a way to recognise it and what goes with that ($($badApps -join ', '))"
+$badPatterns = @($knownApps | Where-Object { $_.program } | Where-Object { try { $null = [regex]::new($_.program); $false } catch { $true } })
+Assert-Udp ($badPatterns.Count -eq 0) 'Every name pattern in apps.json is valid'
+$redist = @($knownApps | Where-Object { $_.winget -eq 'Microsoft.VCRedist.2015+.x64' })[0].program
+Assert-Udp ('Microsoft Visual C++ 2015-2022 Redistributable (x64) - 14.38.33135' -match $redist -and 'Microsoft Visual C++ v14 Redistributable (x64) - 14.52.37025' -match $redist -and
+    'Microsoft Visual C++ 2015-2022 Redistributable (x86) - 14.38.33135' -notmatch $redist -and 'Microsoft Visual C++ 2013 Redistributable (x64) - 12.0.40664' -notmatch $redist) 'The Visual C++ runtime is recognised under its old and its new name, and not mixed up with others'
+Assert-Udp ([bool]$appsConfig.officeSetup.integrity.expectedSigner -and [bool]$appsConfig.officeSetup.homepage) 'Microsoft''s Office setup has an expected signer'
+$programs = @(Get-UdpInstalledPrograms)
+# The list removes spaces around a name and the report does not, so a few names may count once more there.
+$counted = Get-UdpDesktopProgramCount
+Assert-Udp ($programs.Count -gt 0 -and [math]::Abs($counted - @($programs | ForEach-Object { $_.name } | Sort-Object -Unique).Count) -le 3) "The list of apps has the desktop programs the before/after report counts ($counted)"
+$storeError = ''
+try { $storeApps = @(Get-UdpInstalledStoreApps) } catch { $storeError = $_.Exception.Message }
+if ($storeError -and $env:CI -eq 'true') { Write-Host "  skip  this Windows has no Store apps ($storeError)" -ForegroundColor Yellow }
+else { Assert-Udp (-not $storeError -and @($storeApps | Where-Object { -not $_.name -or $_.id -notmatch '^Store\\.+_[a-z0-9]+$' }).Count -eq 0) "Windows lists its Store apps ($($storeApps.Count)) with a name and a package family name $storeError" }
+
 # ------------------------------------------------------------------ unit checks
 Write-Host 'Helpers'
 $sums = "aaaa  other.zip`n" + ('b' * 64) + "  Win11Debloat.zip`n"
@@ -132,7 +166,8 @@ $associationNodes = @($associationsXml.DefaultAssociations.Association)
 Assert-Udp ($associationsXml.DefaultAssociations.Version -eq '3' -and $associationNodes.Count -eq 2) 'Default associations file has the Version and every type'
 Assert-Udp (@($associationNodes | Where-Object { $_.Suggested -ne 'true' }).Count -eq 0) 'Every default association is applied once only (Suggested)'
 Assert-Udp (-not (Test-UdpDefaultAssociationsSupported -Context @{ System = @{ EditionID = 'Core'; Build = 26200 } }).Available) 'Default associations policy is not offered on Windows Home'
-Assert-Udp ((Test-UdpDefaultAssociationsSupported -Context @{ System = @{ EditionID = 'Professional'; Build = 26200 } }).Available) 'Default associations policy is offered on Windows 11 Pro'
+Assert-Udp ((Test-UdpDefaultAssociationsSupported -Context @{ System = @{ EditionID = 'Professional'; Build = 26200; DomainJoined = $true } }).Available) 'Default associations policy is offered on a company PC (domain-joined)'
+Assert-Udp (-not (Test-UdpDefaultAssociationsSupported -Context @{ System = @{ EditionID = 'Professional'; Build = 26200; DomainJoined = $false } }).Available) 'Default associations policy is not offered on a normal Pro PC, where Windows ignores it'
 $firefoxConfig = $context.Config.tools.browser.browsers.firefox
 if (Test-UdpBrowserInstalled -Browser $firefoxConfig) {
     $firefoxTypes = Get-UdpBrowserAssociations -Browser $firefoxConfig
@@ -163,13 +198,21 @@ $browsers = @(Get-UdpInstalledBrowsers)
 Assert-Udp (@($browsers | Where-Object { $_ -is [array] }).Count -eq 0) "Get-UdpInstalledBrowsers returns a flat list ($($browsers -join ', '))"
 
 $context.System = @{ Build = 26200; Architecture = 'x64'; Internet = $true; NvidiaGpu = $false; EdgeInstalled = $true; TarSupports7z = $true; InstalledBrowsers = @('Mozilla Firefox') }
+$dryBrowser = Invoke-UdpBrowser -Context $context -Options @{ Browser = 'brave'; Extensions = $true; ExtensionIds = @('ddkjiahejlhfcafbddmgiahcphecmpfh'); Taskbar = $true; SetDefault = $true }
+Assert-Udp ($dryBrowser.Status -eq 'Success' -and $dryBrowser.Message -eq 'Dry run: nothing installed or changed for Brave.') "A dry run of the browser step does not claim that anything was installed ($($dryBrowser.Message))"
 $defaults = Get-UdpWin11DebloatArguments -Context $context -Options @{ Mode = 'Defaults' }
 Assert-Udp (($defaults -contains '-RunDefaults') -and ($defaults -contains '-Silent') -and ($defaults -contains '-WhatIf')) 'Win11Debloat defaults: -Silent -RunDefaults (-WhatIf in dry run)'
 Assert-Udp (($defaults -join ' ') -match '-Language en-US') 'Win11Debloat defaults: in English (-Language en-US)'
 $lite = Get-UdpWin11DebloatArguments -Context $context -Options @{ Mode = 'Defaults'; RemoveDefaultApps = $false }
 Assert-Udp (($lite -contains '-RunDefaultsLite') -and ($lite -notcontains '-RunDefaults')) 'Win11Debloat defaults without the apps: -RunDefaultsLite'
+$picked = @(Get-UdpWin11DebloatArguments -Context $context -Options @{ Mode = 'Defaults'; RemoveDefaultApps = $true } -AppIds 'A.One', 'B.Two')
+Assert-Udp (($picked -join ' ') -eq '-Silent -RunDefaultsLite -RemoveApps -Apps A.One,B.Two -Language en-US -WhatIf') 'Win11Debloat defaults with the apps you ticked: -RunDefaultsLite -RemoveApps -Apps <ids>'
+$context.System.Winget = $true
 $own = @(Get-UdpWin11DebloatArguments -Context $context -Options @{ Mode = 'Window'; RemoveDefaultApps = $true })
-Assert-Udp (($own -join ' ') -eq '-Language en-US -WhatIf') "Win11Debloat's own window: only control parameters (-Language, and -WhatIf in a dry run), so it opens its window"
+Assert-Udp (($own -join ' ') -eq '-Language en-US -WhatIf') "Win11Debloat's own window: only control parameters (-Language, and -WhatIf in a dry run), so it opens its window and keeps its warnings"
+$context.System.Winget = $false
+$own = @(Get-UdpWin11DebloatArguments -Context $context -Options @{ Mode = 'Window' })
+Assert-Udp (($own -join ' ') -eq '-Silent -Language en-US -WhatIf') "Win11Debloat's own window without winget on the PC: -Silent too, or it waits for a key press nobody sees"
 $fakeScript = Join-Path $workDir 'FakeWin11Debloat.ps1'
 [System.IO.File]::WriteAllText($fakeScript, "param([switch]`$Silent, [string]`$Language, [string]`$LogPath)`r`n")
 $selected = @(Select-UdpKnownWin11DebloatArguments -ScriptPath $fakeScript -Arguments @('-Silent', '-Removed', '-Language', 'en-US', '-OldOption', 'x', '-LogPath', 'C:\logs', '-WhatIf'))
@@ -273,47 +316,53 @@ Assert-Udp ((Get-UdpPreparedTool -Context (New-UdpTestPreparation 'Ready') -Id '
 $pendingContext = New-UdpTestPreparation 'Pending'
 Assert-Udp ($null -eq (Get-UdpPreparedTool -Context $pendingContext -Id 'test') -and $pendingContext.Preparation.Items.test.Status -eq 'Taken') 'A tool not started in the background yet is fetched by its step'
 Assert-Udp ($null -eq (Get-UdpPreparedTool -Context (New-UdpTestPreparation 'Failed') -Id 'test')) 'A step fetches its tool itself when preparing it failed'
-$failedCheck = $false
-try { [void](Get-UdpPreparedTool -Context (New-UdpTestPreparation 'Failed' $true) -Id 'test') } catch [System.Security.SecurityException] { $failedCheck = $true }
-Assert-Udp $failedCheck 'A failed integrity check while preparing skips the step'
+Assert-Udp ($null -eq (Get-UdpPreparedTool -Context (New-UdpTestPreparation 'Failed' $true) -Id 'test')) 'A failed safety check while preparing: the step gets and checks a fresh copy'
 [System.IO.File]::WriteAllText((Join-Path $prepDir 'tool.exe'), 'tampered')
-$tamperCaught = $false
-try { [void](Get-UdpPreparedTool -Context (New-UdpTestPreparation 'Ready') -Id 'test') } catch [System.Security.SecurityException] { $tamperCaught = $true }
-Assert-Udp $tamperCaught 'A prepared tool changed after its check is refused'
+Assert-Udp ($null -eq (Get-UdpPreparedTool -Context (New-UdpTestPreparation 'Ready') -Id 'test')) 'A prepared tool changed after its check is never used'
 Assert-Udp ($null -eq (Get-UdpPreparedTool -Context @{ Sync = @{} } -Id 'shutup10')) 'Without background preparation, steps fetch their tools as before'
 
 # ------------------------------------------------------------------ seeing a tool's window
 # UI Automation needs a desktop session, so this is skipped in CI. A small "UDP self-test" window
-# opens minimized for 2 seconds, then normally for 2 seconds.
+# opens minimized and then normally. It waits for the test to say when: one look can take more than a
+# second on a busy PC.
 Write-Host 'Tool windows'
 if ($env:CI -ne 'true' -and [Environment]::UserInteractive) {
     $signal = Join-Path $workDir 'window-signal.txt'
+    $command = Join-Path $workDir 'window-command.txt'
+    Remove-Item -LiteralPath $signal, $command -Force -ErrorAction SilentlyContinue
     $childScript = @'
 Add-Type -AssemblyName PresentationFramework
 $w = New-Object System.Windows.Window
 $w.Title = 'UDP self-test'; $w.Width = 320; $w.Height = 160; $w.WindowState = 'Minimized'
+$w.Add_Loaded({ [IO.File]::WriteAllText('SIGNAL', 'minimized') })
+$watch = [Diagnostics.Stopwatch]::StartNew()
 $t = New-Object System.Windows.Threading.DispatcherTimer
-$t.Interval = [TimeSpan]::FromSeconds(2)
-$script:ticks = 0
-$t.Add_Tick({ $script:ticks++; if ($script:ticks -eq 1) { $w.WindowState = 'Normal'; [IO.File]::WriteAllText('SIGNAL', 'normal') } else { $w.Close() } })
-$w.Add_Loaded({ [IO.File]::WriteAllText('SIGNAL', 'minimized'); $t.Start() })
+$t.Interval = [TimeSpan]::FromMilliseconds(100)
+$t.Add_Tick({
+        $command = ''
+        try { $command = [IO.File]::ReadAllText('COMMAND') } catch { }
+        if ($command -eq 'show' -and $w.WindowState -ne 'Normal') { $w.WindowState = 'Normal' }
+        if ($command -eq 'close' -or $watch.Elapsed.TotalSeconds -gt 90) { $w.Close() }
+    })
+$t.Start()
 [void]$w.ShowDialog()
-'@.Replace('SIGNAL', $signal.Replace("'", "''"))
+'@.Replace('SIGNAL', $signal.Replace("'", "''")).Replace('COMMAND', $command.Replace("'", "''"))
     $encoded = [Convert]::ToBase64String([System.Text.Encoding]::Unicode.GetBytes($childScript))
     $child = Start-Process -FilePath (Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe') -ArgumentList "-NoProfile -WindowStyle Hidden -EncodedCommand $encoded" -PassThru
-    function Get-UdpTestSignal { try { [System.IO.File]::ReadAllText($signal) } catch { '' } }
-    $deadline = (Get-Date).AddSeconds(20)
-    while ((Get-UdpTestSignal) -ne 'minimized' -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 100 }
-    Start-Sleep -Milliseconds 500
+    $deadline = (Get-Date).AddSeconds(30)
+    while (-not (Test-Path -LiteralPath $signal) -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 100 }
+    Start-Sleep -Milliseconds 300
     Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
     $childCondition = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ProcessIdProperty, $child.Id)
     $childWindows = [System.Windows.Automation.AutomationElement]::RootElement.FindAll([System.Windows.Automation.TreeScope]::Children, $childCondition).Count
-    Assert-Udp ((Get-UdpTestSignal) -eq 'minimized' -and $childWindows -ge 1 -and (Test-UdpWindowShown -ProcessId $child.Id) -eq $false) 'A minimized tool window does not count as opened'
+    Assert-Udp ($childWindows -ge 1 -and (Test-UdpWindowShown -ProcessId $child.Id) -eq $false) 'A minimized tool window does not count as opened'
+    [System.IO.File]::WriteAllText($command, 'show')
     $seen = $false
-    $deadline = (Get-Date).AddSeconds(10)
+    $deadline = (Get-Date).AddSeconds(30)
     while (-not $seen -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 200; $seen = ((Test-UdpWindowShown -ProcessId $child.Id) -eq $true) }
     Assert-Udp $seen 'A tool window on screen is seen as opened'
-    if (-not $child.WaitForExit(10000)) { $child.Kill() }
+    [System.IO.File]::WriteAllText($command, 'close')
+    if (-not $child.WaitForExit(15000)) { $child.Kill() }
 
     # The "UDP is starting" window (needs an STA thread, like UDP).
     if ([System.Threading.Thread]::CurrentThread.ApartmentState -eq 'STA') {
@@ -361,27 +410,44 @@ if ($Online) {
     Assert-Udp ($edgeText -notmatch 'WebView') "$($edge.name) does not mention WebView2 (it only uninstalls the Edge browser)"
     Assert-Udp ($edgeText -notmatch 'Read-Host|ReadKey|Pause') "$($edge.name) never waits for a key press"
 
+    # The latest Win11Debloat, downloaded and checked the way the step does it.
     $tool = $context.Config.tools.win11debloat
-    $release = Get-UdpGitHubLatestRelease -Repo $tool.githubRelease.repo
-    $zip = Get-UdpGitHubAsset -Release $release -Name $tool.githubRelease.asset
-    $zipPath = Join-Path $workDir $zip.name
-    Invoke-UdpDownload -Uri $zip.browser_download_url -OutFile $zipPath | Out-Null
-    Expand-Archive -LiteralPath $zipPath -DestinationPath (Join-Path $workDir 'w11d') -Force
-    $script = Get-ChildItem (Join-Path $workDir 'w11d') -Recurse -Filter $tool.entryScript | Select-Object -First 1
+    $release = Get-UdpWin11DebloatRelease -Context $context
+    $script = Get-Item -LiteralPath $release.Script
     $tokens = $null
     $errors = $null
     $ast = [System.Management.Automation.Language.Parser]::ParseFile($script.FullName, [ref]$tokens, [ref]$errors)
     $known = @($ast.ParamBlock.Parameters | ForEach-Object { $_.Name.VariablePath.UserPath })
-    foreach ($argument in @($tool.baseArguments) + '-RunDefaults', '-RunDefaultsLite', '-LogPath', $tool.language.argument) {
-        Assert-Udp ($known -contains $argument.TrimStart('-')) "Win11Debloat $($release.tag_name) knows $argument"
+    foreach ($argument in @($tool.baseArguments) + '-RunDefaults', '-RunDefaultsLite', '-RemoveApps', '-Apps', '-LogPath', $tool.language.argument) {
+        Assert-Udp ($known -contains $argument.TrimStart('-')) "Win11Debloat $($release.Tag) knows $argument"
     }
     # Win11Debloat opens its own window only when every option it gets is a "control" parameter.
     $scriptText = [System.IO.File]::ReadAllText($script.FullName)
     $controlLine = [regex]::Match($scriptText, '\$script:ControlParams\s*=\s*([^\r\n]+)').Groups[1].Value
     $controlParams = @([regex]::Matches($controlLine, "'([^']+)'") | ForEach-Object { $_.Groups[1].Value })
-    Assert-Udp ($controlParams -contains 'Language' -and $controlParams -contains 'LogPath' -and $controlParams -contains 'WhatIf') "Win11Debloat $($release.tag_name) still opens its own window with -Language, -LogPath and -WhatIf"
-    Assert-Udp ($scriptText -match 'Show-MainWindow') "Win11Debloat $($release.tag_name) still has its own window"
-    Assert-Udp (Test-Path -LiteralPath (Join-Path $script.DirectoryName "Config\Languages\$($tool.language.value)")) "Win11Debloat $($release.tag_name) has its $($tool.language.value) language files"
+    Assert-Udp (@('Silent', 'Language', 'LogPath', 'WhatIf' | Where-Object { $controlParams -notcontains $_ }).Count -eq 0) "Win11Debloat $($release.Tag) still opens its own window with -Silent, -Language, -LogPath and -WhatIf"
+    Assert-Udp ($scriptText -match 'Show-MainWindow') "Win11Debloat $($release.Tag) still has its own window"
+    Assert-Udp (Test-Path -LiteralPath (Join-Path $script.DirectoryName "Config\Languages\$($tool.language.value)")) "Win11Debloat $($release.Tag) has its $($tool.language.value) language files"
+
+    $recommended = @(Get-UdpWin11DebloatCatalog -Context $context -Release $release | Where-Object { $_.Recommended })
+    Assert-Udp ($recommended.Count -ge 20 -and @($recommended | Where-Object { -not $_.Description }).Count -eq 0) "Win11Debloat $($release.Tag): UDP reads its $($recommended.Count) recommended apps and their names"
+    # The question about the apps says that Copilot is not in the list and goes with the settings.
+    Assert-Udp ((@($recommended | Where-Object { $_.Winget } | ForEach-Object { $_.Name }) -join ',') -eq 'Microsoft Copilot') "Win11Debloat $($release.Tag): of these, only Copilot is removed with winget"
+    $chrome = [System.IO.File]::ReadAllText((Join-Path $release.Root 'Config\Languages\en-US\Chrome.json')) | ConvertFrom-Json
+    $copilot = @($recommended | Where-Object { $_.Winget })[0]
+    $outcome = & {
+        function Get-UdpStoreAppNames { return @() }
+        Get-UdpWin11DebloatOutcome -Context $context -Catalog $recommended -Lines @("Removing $($copilot.Ids[0])", ($chrome.WingetAllUsersUninstallDeferred -f $copilot.Ids[0])) -AppIds @()
+    }
+    Assert-Udp (($outcome.Later -join ',') -eq 'Microsoft Copilot') "Win11Debloat $($release.Tag): UDP notices an app that goes at the next sign-in"
+    $presets = ([System.IO.File]::ReadAllText((Join-Path $release.Root 'Config\DefaultSettings.json')) | ConvertFrom-Json).Settings
+    Assert-Udp (@($presets | Where-Object { $_.Value -and $_.Name -in 'DisableCopilot', 'DisableWidgets' }).Count -eq 2) "Win11Debloat $($release.Tag): Copilot and the widgets go with its recommended settings"
+
+    # The BCU version UDP falls back to is still published, unchanged.
+    $bcuRelease = $context.Config.tools.bcu.githubRelease
+    $published = Invoke-RestMethod -Uri "https://api.github.com/repos/$($bcuRelease.repo)/releases/tags/$($bcuRelease.knownGood.tag)" -Headers @{ 'User-Agent' = 'UDP' } -UseBasicParsing
+    $asset = Get-UdpGitHubAsset -Release $published -Name $bcuRelease.knownGood.asset
+    Assert-Udp ((Get-UdpGitHubAssetSha256 -Asset $asset) -eq $bcuRelease.knownGood.sha256 -and $asset.name -like $bcuRelease.assetPattern) "BCU $($bcuRelease.knownGood.tag) is published with the SHA256 in tools.json"
 
     # BCU's settings file, as Set-UdpBcuLanguage writes it.
     $bcuSource = "https://raw.githubusercontent.com/$($context.Config.tools.bcu.githubRelease.repo)/master/source/BulkCrapUninstaller"
@@ -401,6 +467,52 @@ if ($Online) {
     Assert-Udp ($localeText -match 'can_be_recommended:\s*true' -and $localeText -match 'chrome\.win') 'Chromium policy ApplicationLocaleValue can still be set as recommended on Windows'
 }
 
+# ------------------------------------------------------------------ online checks: apps that can be put back
+if ($Online) {
+    Write-Host 'Online: apps that can be put back'
+    # The last part of a package family name stands for the publisher. Microsoft's is always the same.
+    $publishers = @{ 'Clipchamp.Clipchamp' = 'yxz26nhyzhsrt'; 'MicrosoftWindows.Client.WebExperience' = 'cw5n1h2txyewy' }
+    # All questions at once: one after another they take ten times as long.
+    Add-Type -AssemblyName System.Net.Http
+    $client = New-Object System.Net.Http.HttpClient
+    $client.Timeout = [TimeSpan]::FromSeconds(40)
+    $client.DefaultRequestHeaders.UserAgent.ParseAdd('UDP')
+    $questions = @(foreach ($app in $context.Config.apps.apps) {
+            $package = ''
+            if ($app.office) { continue }
+            if ($app.store -like '9*') {
+                $package = $app.packages[0]
+                $publisher = '8wekyb3d8bbwe'
+                if ($publishers[$package]) { $publisher = $publishers[$package] }
+                $address = $context.Config.apps.storeCatalog.url -f "${package}_$publisher"
+            }
+            # Programs in the Store have no package name, so only their own page can be asked for.
+            elseif ($app.store) { $address = "https://storeedgefd.dsx.mp.microsoft.com/v9.0/packageManifests/$($app.store)?market=US" }
+            else { $address = "https://github.com/microsoft/winget-pkgs/tree/master/manifests/m/$($app.winget -replace '\.', '/')" }
+            [pscustomobject]@{ App = $app; Package = $package; Answer = $client.GetAsync($address) }
+        })
+    foreach ($question in $questions) {
+        $app = $question.App
+        try { $answer = $question.Answer.GetAwaiter().GetResult(); $status = [int]$answer.StatusCode } catch { $status = $_.Exception.GetBaseException().Message }
+        if ($question.Package -and $status -eq 200) {
+            $id = @(($answer.Content.ReadAsStringAsync().Result | ConvertFrom-Json).Products | ForEach-Object { $_.ProductId })[0]
+            Assert-Udp ($id -eq $app.store) "$($app.name): the Store has $($question.Package) as $id"
+        }
+        else { Assert-Udp ($status -eq 200) "$($app.name): $($app.store)$($app.winget) exists ($status)" }
+    }
+    $client.Dispose()
+    Assert-Udp ((Find-UdpStoreId -Context $context -Family 'Microsoft.WindowsCalculator_8wekyb3d8bbwe') -eq '9WZDNCRFHVN5') 'UDP finds the Store ID of an app from its package family name'
+    Assert-Udp ($null -eq (Find-UdpStoreId -Context $context -Family 'Udp.NoSuchApp_8wekyb3d8bbwe')) 'An app the Store does not have gives no ID'
+
+    $setup = $context.Config.apps.officeSetup
+    $setupFile = Join-Path $workDir $setup.fileName
+    Get-UdpCheckedFile -Uri $setup.url -OutFile $setupFile -Label $setup.name -Signer $setup.integrity.expectedSigner | Out-Null
+    Assert-Udp ((Get-Item -LiteralPath $setupFile).Length -gt 1MB) "$($setup.name) is signed by $($setup.integrity.expectedSigner)"
+    $products = (Invoke-WebRequest -Uri 'https://learn.microsoft.com/en-us/troubleshoot/microsoft-365-apps/office-suite-issues/product-ids-supported-office-deployment-click-to-run' -UseBasicParsing -TimeoutSec 30 -UserAgent 'UDP').Content
+    $office = @($context.Config.apps.apps | Where-Object { $_.office } | ForEach-Object { $_.office }) + 'OneNoteFreeRetail'
+    Assert-Udp (@($office | Where-Object { -not $products.Contains($_) }).Count -eq 0) "Microsoft lists $($office -join ' and ') for its Office setup"
+}
+
 # ------------------------------------------------------------------ dry run of every step
 if ($DryRunSteps) {
     Write-Host 'Dry run of all steps (no window)'
@@ -411,6 +523,8 @@ if ($DryRunSteps) {
     $context.LogFile = Join-Path $context.LogDir 'dryrun.log'
     $context.Sync = New-UdpSync
     $context.Sync.AutoAnswer = $true
+    $context.AppLock = New-Object object
+    $context.OwnTools = New-Object System.Collections.ArrayList
     $selection = @{
         win11debloat = @{ Enabled = $true; Mode = 'Defaults' }
         shutup10     = @{ Enabled = $true; Mode = 'Gui' }

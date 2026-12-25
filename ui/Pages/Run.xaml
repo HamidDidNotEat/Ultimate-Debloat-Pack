@@ -5,11 +5,22 @@
         <TextBlock x:Name="RunTitle" Text="Running" Style="{StaticResource PageTitle}"/>
         <TextBlock x:Name="CurrentStepText" Style="{StaticResource PageSubtitle}" Text="Starting..."/>
 
+        <Border x:Name="ActivityBox" Style="{StaticResource InfoBox}" Visibility="Collapsed">
+            <DockPanel LastChildFill="True">
+                <Button x:Name="ActivityButton" DockPanel.Dock="Right" Style="{StaticResource SecondaryButton}" VerticalAlignment="Center" Margin="14,0,0,0"/>
+                <StackPanel VerticalAlignment="Center">
+                    <TextBlock x:Name="ActivityText" Style="{StaticResource Body}" Margin="0"/>
+                    <ProgressBar x:Name="ActivityProgress" Height="5" Minimum="0" Maximum="100" Margin="0,7,0,1" Visibility="Collapsed"
+                                 Foreground="{StaticResource AccentBrush}" BorderThickness="0" Background="#E5E7EB"/>
+                </StackPanel>
+            </DockPanel>
+        </Border>
+
         <Border Style="{StaticResource Card}">
             <StackPanel x:Name="StepList"/>
         </Border>
 
         <TextBlock Style="{StaticResource Muted}"
-                   Text="Every action is written to the log below. When a tool needs you, UDP explains what to do first, opens it, and continues by itself when you close it. Only one tool window is open at a time."/>
+                   Text="Every action is written to the log below. When a tool needs you, UDP explains what to do first, opens it, and continues by itself when you close it. Only one tool window is open at a time. If Windows restarts before the run is finished, UDP opens again after you sign in and offers to do the rest."/>
     </StackPanel>
 </ScrollViewer>

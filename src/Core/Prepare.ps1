@@ -3,8 +3,8 @@
 # when its step starts. Only work that changes nothing on the PC is done ahead: direct downloads of
 # portable tools into UDP's temporary folder, never a winget install.
 # A step uses a prepared copy only if the files of its program folder are exactly as they were
-# when they were checked (Test-UdpFolderManifest). If preparing failed or has not started yet, the
-# step gets the tool itself, as before.
+# when they were checked (Test-UdpFolderManifest). In every other case (preparing failed or has not
+# started yet, or a file changed) the step gets a fresh copy itself and checks that one.
 
 # The tools that can be prepared for this run, in run order.
 function Get-UdpPreparationItems {
@@ -51,7 +51,7 @@ function Start-UdpPreparation {
 
     $state = [hashtable]::Synchronized(@{ Lock = (New-Object object); Stop = $false; Items = [hashtable]::Synchronized(@{}); Runner = $null })
     foreach ($item in $items) {
-        $state.Items[$item.Id] = [hashtable]::Synchronized(@{ Name = $item.Name; Status = 'Pending'; Path = $null; Folder = $null; Manifest = $null; Error = $null; Security = $false })
+        $state.Items[$item.Id] = [hashtable]::Synchronized(@{ Name = $item.Name; Status = 'Pending'; Path = $null; Folder = $null; Manifest = $null; Error = $null; Activity = $null; Cancel = $false })
     }
     $Context.Preparation = $state
     Write-UdpLog "Preparing ahead, in the background while the steps run: $(($items | ForEach-Object { $_.Name }) -join ', ')" -Level Info
@@ -61,6 +61,7 @@ function Start-UdpPreparation {
     $copy = @{}
     foreach ($key in @($Context.Keys)) { $copy[$key] = $Context[$key] }
     $copy.Preparation = $null
+    $copy.PreparationState = $state
     $copy.LogPrefix = '[background] '
 
     $sessionState = [System.Management.Automation.Runspaces.InitialSessionState]::CreateDefault()
@@ -84,6 +85,8 @@ function Start-UdpPreparation {
             }
             finally { [System.Threading.Monitor]::Exit($State.Lock) }
             if (-not $take) { continue }
+            # Its progress goes to this entry, for the step that may be waiting for it (Activity.ps1).
+            $Context.PreparingEntry = $entry
 
             $watch = [System.Diagnostics.Stopwatch]::StartNew()
             try {
@@ -98,7 +101,6 @@ function Start-UdpPreparation {
             }
             catch {
                 $entry.Error = $_.Exception.Message
-                $entry.Security = ($_.Exception -is [System.Security.SecurityException])
                 $entry.Status = 'Failed'
                 Write-UdpLog "Could not prepare $($entry.Name) ahead: $($_.Exception.Message)" -Level Detail
             }
@@ -112,8 +114,7 @@ function Start-UdpPreparation {
 }
 
 # Called by a step before it downloads its tool. Returns the path of the prepared program file, or
-# $null when the step should get the tool itself. Throws a SecurityException when the prepared
-# files failed a check, so the step is skipped like any other integrity failure.
+# $null when the step should get the tool itself.
 function Get-UdpPreparedTool {
     param([Parameter(Mandatory)][hashtable]$Context, [Parameter(Mandatory)][string]$Id)
 
@@ -130,16 +131,29 @@ function Get-UdpPreparedTool {
     if ($entry.Status -eq 'Running') {
         Write-UdpLog "$($entry.Name) is still being prepared in the background; waiting for it." -Level Info
         $runner = $state.Runner
-        while ($entry.Status -eq 'Running' -and -not $Context.Sync.Aborted -and $runner -and -not $runner.Handle.IsCompleted) {
-            Start-Sleep -Milliseconds 200
+        Start-UdpActivity
+        try {
+            while ($entry.Status -eq 'Running' -and $runner -and -not $runner.Handle.IsCompleted) {
+                Assert-UdpNotStopped
+                $progress = $entry.Activity
+                if ($progress) { Set-UdpActivity -Text $progress.Text -Percent $progress.Percent -Button "Skip $($entry.Name)" }
+                else { Set-UdpActivity -Text "Getting $($entry.Name) ready" -Button "Skip $($entry.Name)" }
+                Start-Sleep -Milliseconds 200
+            }
         }
+        catch {
+            # Skipped or stopped: the background thread goes on with the next tool.
+            $entry.Cancel = $true
+            throw
+        }
+        finally { Stop-UdpActivity }
     }
-    if ($entry.Status -eq 'Failed' -and $entry.Security) { throw (New-Object System.Security.SecurityException($entry.Error)) }
     if ($entry.Status -ne 'Ready') { return $null }
 
     # Prepared minutes ago: check again that nothing in its program folder changed or was added.
     if (-not (Test-UdpFolderManifest -Folder $entry.Folder -Manifest $entry.Manifest)) {
-        throw (New-Object System.Security.SecurityException("The files of $($entry.Name), downloaded and checked earlier in the background, changed afterwards. The step is skipped for safety."))
+        Write-UdpLog "The files of $($entry.Name) changed after they were checked in the background, so they are not used. Getting a fresh copy." -Level Warning
+        return $null
     }
     Write-UdpLog "Using $($entry.Name) prepared in the background; its files were checked again just now." -Level Detail
     return $entry.Path

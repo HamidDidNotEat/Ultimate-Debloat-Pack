@@ -10,11 +10,13 @@ function Get-UdpState {
     $path = Get-UdpStatePath
     $state = $null
     if (Test-Path -LiteralPath $path) {
-        try {
-            $state = [System.IO.File]::ReadAllText($path, [System.Text.Encoding]::UTF8) | ConvertFrom-Json
-        }
+        # Outside the "try" below on purpose: a file that is only locked must never be taken for an
+        # empty one, because saving would then wipe what UDP needs to undo its policies.
+        $text = Invoke-UdpFileRetry { [System.IO.File]::ReadAllText($path, [System.Text.Encoding]::UTF8) }
+        try { $state = $text | ConvertFrom-Json }
         catch {
-            Write-UdpLog "state.json could not be read and will be recreated: $($_.Exception.Message)" -Level Warning
+            Copy-Item -LiteralPath $path -Destination "$path.damaged" -Force -ErrorAction SilentlyContinue
+            Write-UdpLog "state.json is damaged and will be recreated (a copy is kept as state.json.damaged): $($_.Exception.Message)" -Level Warning
         }
     }
 
@@ -36,12 +38,13 @@ function Get-UdpState {
     if ($state -and $state.systemPolicies) {
         foreach ($entry in @($state.systemPolicies)) {
             $system += @{
-                Name    = [string]$entry.name
-                Key     = [string]$entry.key
-                Values  = @($entry.values | ForEach-Object { [string]$_ })
-                File    = [string]$entry.file
-                Version = [int]$entry.version
-                Browser = [string]$entry.browser
+                Name        = [string]$entry.name
+                Key         = [string]$entry.key
+                Values      = @($entry.values | ForEach-Object { [string]$_ })
+                CreatedKeys = @($entry.createdKeys | Where-Object { $_ } | ForEach-Object { [string]$_ })
+                File        = [string]$entry.file
+                Version     = [int]$entry.version
+                Browser     = [string]$entry.browser
             }
         }
     }
@@ -52,10 +55,6 @@ function Get-UdpState {
 
 function Save-UdpState {
     param([Parameter(Mandatory)][hashtable]$State)
-
-    $path = Get-UdpStatePath
-    $folder = Split-Path -Parent $path
-    if (-not (Test-Path -LiteralPath $folder)) { New-Item -ItemType Directory -Path $folder -Force | Out-Null }
 
     $policies = @()
     foreach ($entry in $State.BrowserPolicies) {
@@ -72,12 +71,13 @@ function Save-UdpState {
     $system = @()
     foreach ($entry in @($State.SystemPolicies | Where-Object { $_ })) {
         $system += [ordered]@{
-            name    = $entry.Name
-            key     = $entry.Key
-            values  = @($entry.Values)
-            file    = $entry.File
-            version = $entry.Version
-            browser = $entry.Browser
+            name        = $entry.Name
+            key         = $entry.Key
+            values      = @($entry.Values)
+            createdKeys = @($entry.CreatedKeys | Where-Object { $_ })
+            file        = $entry.File
+            version     = $entry.Version
+            browser     = $entry.Browser
         }
     }
     $document = [ordered]@{
@@ -87,6 +87,5 @@ function Save-UdpState {
         systemPolicies  = @($system)
         lastRun         = $State.LastRun
     }
-    $json = ConvertTo-Json -InputObject $document -Depth 8
-    [System.IO.File]::WriteAllText($path, $json, (New-Object System.Text.UTF8Encoding($false)))
+    Write-UdpFileSafely -Path (Get-UdpStatePath) -Text (ConvertTo-Json -InputObject $document -Depth 8)
 }

@@ -9,6 +9,20 @@ $script:WingetCodes = @{
     InstallAlreadyInstalled = -1978334963  # 0x8A15010D
 }
 
+# Failures that a second try cannot change.
+$script:WingetFinalCodes = @(
+    -1978335216  # 0x8A150010 no version for this PC
+    -1978335205  # 0x8A15001B the Microsoft Store is blocked by policy
+    -1978335204  # 0x8A15001C this Store app is blocked by policy
+    -1978335146  # 0x8A150056 its setup does not work with administrator rights
+    -1978335174  # 0x8A15003A blocked by Group Policy
+    -1978334971  # 0x8A150105 disk full
+    -1978334966  # 0x8A15010A needs a restart first
+    -1978334964  # 0x8A15010C cancelled
+    -1978334961  # 0x8A15010F blocked by the organization's policies
+    -1978334957  # 0x8A150113 not supported on this system
+)
+
 function Get-UdpWingetPath {
     $winget = Get-Command winget.exe -ErrorAction SilentlyContinue
     if ($winget) { return $winget.Source }
@@ -20,15 +34,22 @@ function Test-UdpWingetPackageInstalled {
 
     $winget = Get-UdpWingetPath
     if (-not $winget) { return $false }
-    $null = & $winget list --id $Id --exact --accept-source-agreements --disable-interactivity 2>$null
-    return ($LASTEXITCODE -eq 0)
+    $arguments = @('list', '--id', $Id, '--exact', '--accept-source-agreements', '--disable-interactivity')
+    return ((Invoke-UdpProcess -FilePath $winget -ArgumentList $arguments -Label 'winget list' -QuietSeconds 90) -eq 0)
 }
 
 # Installs a package. Returns an object with Success, AlreadyInstalled, RebootRequired and ExitCode.
+# winget fails now and then for reasons that pass by themselves: a server that does not answer, a
+# package list that is out of date, another installation in progress. So a failure is tried once
+# more, after refreshing winget's package list.
 function Install-UdpWingetPackage {
     param(
         [Parameter(Mandatory)][hashtable]$Context,
-        [Parameter(Mandatory)][string]$Id
+        [Parameter(Mandatory)][string]$Id,
+        # Name shown in the window.
+        [string]$Label = $Id,
+        # msstore: the Microsoft Store.
+        [ValidateSet('winget', 'msstore')][string]$Source = 'winget'
     )
 
     $winget = Get-UdpWingetPath
@@ -37,7 +58,7 @@ function Install-UdpWingetPackage {
         return [pscustomobject]@{ Success = $false; AlreadyInstalled = $false; RebootRequired = $false; ExitCode = $null }
     }
 
-    $arguments = @('install', '--id', $Id, '--exact', '--source', 'winget', '--silent',
+    $arguments = @('install', '--id', $Id, '--exact', '--source', $Source, '--silent',
         '--accept-package-agreements', '--accept-source-agreements', '--disable-interactivity')
 
     if ($Context.DryRun) {
@@ -45,18 +66,26 @@ function Install-UdpWingetPackage {
         return [pscustomobject]@{ Success = $true; AlreadyInstalled = $false; RebootRequired = $false; ExitCode = 0 }
     }
 
-    $code = Invoke-UdpProcess -FilePath $winget -ArgumentList $arguments -Label "winget install $Id"
-    $already = ($code -eq $script:WingetCodes.PackageAlreadyInstalled -or
-        $code -eq $script:WingetCodes.UpdateNotApplicable -or
-        $code -eq $script:WingetCodes.InstallAlreadyInstalled)
-    $reboot = ($code -eq $script:WingetCodes.RebootRequiredToFinish)
+    $result = $null
+    foreach ($attempt in 1, 2) {
+        $code = Invoke-UdpProcess -FilePath $winget -ArgumentList $arguments -Label "winget install $Id" -Activity "Installing $Label with winget. winget downloads it first, which can take a few minutes."
+        $already = ($code -eq $script:WingetCodes.PackageAlreadyInstalled -or
+            $code -eq $script:WingetCodes.UpdateNotApplicable -or
+            $code -eq $script:WingetCodes.InstallAlreadyInstalled)
+        $reboot = ($code -eq $script:WingetCodes.RebootRequiredToFinish)
+        $result = [pscustomobject]@{
+            Success          = ($code -eq 0 -or $already -or $reboot)
+            AlreadyInstalled = $already
+            RebootRequired   = $reboot
+            ExitCode         = $code
+        }
+        if ($result.Success -or $attempt -eq 2 -or $script:WingetFinalCodes -contains $code -or $Context.Sync.Aborted) { break }
 
-    return [pscustomobject]@{
-        Success          = ($code -eq 0 -or $already -or $reboot)
-        AlreadyInstalled = $already
-        RebootRequired   = $reboot
-        ExitCode         = $code
+        Write-UdpLog ("winget could not install $Label (code {0}, 0x{0:X8}). This often passes by itself: refreshing winget's package list and trying once more." -f $code) -Level Warning
+        [void](Invoke-UdpProcess -FilePath $winget -ArgumentList @('source', 'update', '--name', $Source, '--disable-interactivity') -Label 'winget source update')
+        Wait-UdpSeconds 3
     }
+    return $result
 }
 
 function Uninstall-UdpWingetPackage {

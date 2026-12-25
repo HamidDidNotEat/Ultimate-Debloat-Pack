@@ -21,11 +21,16 @@ UDP runs Win11Debloat by itself, with no window, using its own default preset (`
 - shows file extensions and hides 3D Objects
 - turns off network access during Modern Standby
 
-With **Also remove Win11Debloat's recommended selection of apps** ticked (the default), it also removes the apps Win11Debloat recommends removing.
+With **Also remove the apps Win11Debloat recommends removing** ticked (the default), it also removes preinstalled apps. The recommended list has about 80 apps: news, weather, games and social apps, but also Clock, Sticky Notes, Microsoft To Do, Teams, Sound Recorder, Quick Assist and Spotify. During the run, UDP shows the ones that are on this PC, each with a tick box, and passes only the ticked ones to Win11Debloat. **Keep all apps** applies the settings and removes none.
+
+The Copilot app and the widgets are not in that list: turning them off is part of the recommended settings, and that removes them too. If Copilot was installed for one user only, Win11Debloat cannot remove it at once: it then goes at the next sign-in, and UDP says so.
+
+Afterwards UDP looks which of these apps are still there. If one is, or if a setting could not be applied, the step ends as **Partial** and names it.
 
 | Choice | Arguments |
 |--------|-----------|
-| Recommended settings and apps | `-Silent -RunDefaults -Language en-US` |
+| Recommended settings and the apps you ticked | `-Silent -RunDefaultsLite -RemoveApps -Apps <ids> -Language en-US` |
+| The same, if UDP cannot read Win11Debloat's app list | `-Silent -RunDefaults -Language en-US` |
 | Recommended settings, no app removal | `-Silent -RunDefaultsLite -Language en-US` |
 
 ### Win11Debloat's own window
@@ -39,7 +44,7 @@ UDP opens Win11Debloat's own window and waits until you close it. You see every 
 5. Click **Apply Changes** and wait until Win11Debloat shows *Changes Applied*.
 6. Close Win11Debloat's window. UDP then continues with the next step.
 
-How UDP starts it: `powershell.exe -WindowStyle Minimized -File Win11Debloat.ps1 -Language en-US -LogPath <log folder>`. Win11Debloat opens its window when it gets no option other than its *control* parameters (`-Language`, `-LogPath`, `-WhatIf` and a few others), and exits when the window is closed. Its console starts minimized, as Win11Debloat's own launcher does: it shows details while Win11Debloat works and closes with it.
+How UDP starts it: `powershell.exe -WindowStyle Minimized -File Win11Debloat.ps1 -Language en-US -LogPath <log folder>`. Win11Debloat opens its window when it gets no option other than its *control* parameters (`-Language`, `-LogPath`, `-WhatIf`, `-Silent` and a few others), and exits when the window is closed. Only on a PC without winget, UDP adds `-Silent`: otherwise Win11Debloat waits for a key press in its minimized console and its window never opens. That also turns off its warnings before it removes the Microsoft Store or Windows Terminal. Its console starts minimized, as Win11Debloat's own launcher does: it shows details while Win11Debloat works and closes with it.
 
 ## Language
 
@@ -47,7 +52,7 @@ UDP passes `-Language en-US` in both modes, so Win11Debloat is in English like U
 
 ## Before it runs
 
-UDP reads the parameter list of the downloaded `Win11Debloat.ps1`. Any switch that no longer exists in a newer Win11Debloat release is dropped with a warning instead of breaking the run. The self-tests also check that the latest release still opens its own window with `-LogPath` and `-WhatIf`.
+UDP reads the parameter list of the downloaded `Win11Debloat.ps1`. Any switch that no longer exists in a newer Win11Debloat release is dropped with a warning instead of breaking the run. The self-tests also check that the latest release still opens its own window with these options, and that UDP can read its app list.
 
 ## Switches UDP never passes
 
@@ -59,16 +64,16 @@ Win11Debloat has no reboot prompt. With the recommended settings it restarts Exp
 
 ## Dry run
 
-- **Recommended settings:** UDP passes `-WhatIf`, Win11Debloat's own preview mode. It prints what it would change and changes nothing.
+- **Recommended settings:** UDP passes `-WhatIf`, Win11Debloat's own preview mode. It prints what it would change and changes nothing. The recommended apps found on this PC are only written to the log.
 - **Own window:** UDP downloads and checks Win11Debloat, then logs the command it would run. The window is not opened.
 
 ## Risks
 
-- A removed app is gone until you reinstall it from the Microsoft Store.
+- A removed app is gone until you put it back.
 - Some tweaks hide features you might use (widgets, Copilot, Start recommendations).
 
 ## How to undo
 
 - Win11Debloat saves a registry backup before it changes anything. Run Win11Debloat again and use its restore-backup option.
-- Reinstall removed apps from the Microsoft Store.
+- Removed apps: start UDP and click [Put apps back](put-apps-back.md) on the first page.
 - Or use the System Restore point UDP created at the start.

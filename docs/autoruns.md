@@ -3,7 +3,7 @@
 - **Author:** Mark Russinovich, Microsoft Sysinternals
 - **Source:** <https://learn.microsoft.com/sysinternals/downloads/autoruns> ([Sysinternals license terms](https://learn.microsoft.com/sysinternals/license-terms))
 - **How UDP gets it:**
-  - First choice: `https://download.sysinternals.com/files/Autoruns.zip`. The program inside must be Authenticode-signed by **Microsoft Corporation**, otherwise the step is skipped. It is portable and deleted at the end.
+  - First choice: `https://download.sysinternals.com/files/Autoruns.zip`. The program inside must be Authenticode-signed by **Microsoft Corporation**, otherwise it is never run: UDP downloads it once more, then tries winget. It is portable and deleted at the end.
   - Fallback: winget package `Microsoft.Sysinternals.Autoruns`, uninstalled again at the end.
 - **Program used:** `Autoruns64.exe` (64-bit), `Autoruns64a.exe` (ARM64) or `Autoruns.exe` (32-bit).
 

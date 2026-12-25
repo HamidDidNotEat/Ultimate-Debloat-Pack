@@ -35,13 +35,23 @@ Each step must finish before the next one starts:
 
 The steps themselves run one at a time, but downloads do not have to wait. Right after the "before" measurement, a background thread prepares the tools of later steps, in order, while the current step runs:
 - **What it prepares:** ShutUp10++ and Autoruns (direct download and signature check), and Bulk Crap Uninstaller in *Run once* mode (download, SHA256 digest check, unpacking). Nothing that changes the PC is done ahead: no winget install, no setting.
-- **Checked twice:** when a step starts, UDP checks again that every file in the tool's program folder is exactly as it was when it was verified (SHA256 of each file, and no file added). If anything changed, the step is skipped for safety.
-- **No waiting for nothing:** if the tool is still being prepared, the step waits for it. If it is not started yet or preparing failed, the step gets the tool itself, as before.
+- **Checked twice:** when a step starts, UDP checks again that every file in the tool's program folder is exactly as it was when it was verified (SHA256 of each file, and no file added). If anything changed, that copy is not used: the step gets a fresh one and checks it.
+- **No waiting for nothing:** if the tool is still being prepared, the step waits for it. If it is not started yet or preparing failed, the step gets the tool itself. While it waits, the Run page shows how far the download is, with a button to skip the tool.
 - In the log, the background thread's lines start with `[background]`.
 
 ## When a step fails
 
-The step is marked as failed with the reason, and the details go to the log. UDP then asks whether to continue with the next step or stop. A failure never closes UDP. If you stop, the remaining steps are marked as skipped, and the temporary folder is still cleaned up.
+The step is marked as failed with the reason, and the details go to the log. UDP then asks whether to try the step again, continue with the next one or stop. A failure never closes UDP. Downloads and winget installs are already tried several times before a step counts as failed.
+
+A step ends as **Partial** when it ran to the end but some of its changes did not work; the results page names them. If a tool opens no window, UDP offers to stop waiting for it after 30 seconds. If you stop, the remaining steps are marked as skipped, and the temporary folder is still cleaned up.
+
+After every step, UDP also looks at what is installed and notes what the step uninstalled, for [Put apps back](put-apps-back.md).
+
+## If Windows restarts, or you close UDP, in the middle
+
+- **A restart:** UDP remembers every step as it goes. After you sign in again, it opens by itself and offers to continue with the steps that are left. A tool that was already open on your screen is not opened again. If the PC is not online yet, the summary names the steps that wait for the internet and adds them by itself.
+- **Closing UDP:** it lets the current step finish, cleans up and closes. The remaining steps are not run.
+- **Starting UDP twice:** only one UDP can be open. A second start brings the first one to the front.
 
 ## One restart
 

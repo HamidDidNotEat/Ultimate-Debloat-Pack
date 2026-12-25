@@ -5,8 +5,8 @@ UDP can show what a run changed on your PC. The option is on the summary page an
 ## How it works
 
 1. **Before:** when you click Start, and before anything is changed, UDP measures the PC.
-2. **The run:** every step runs as usual. At the end, UDP keeps a copy of itself in `C:\ProgramData\UDP\app` and registers a one-time task, `\UDP\Before and after report`. The task runs at your next sign-in, with administrator rights and no prompt.
-3. **After the restart:** about 10 seconds after you sign in, UDP starts. A small "UDP is starting" window shows at once, then the "What changed" window. UDP removes the task straight away, so it only ever runs once.
+2. **The run:** every step runs as usual. When the run starts, UDP keeps a copy of itself in `C:\ProgramData\UDP\app` and registers a one-time task, `\UDP\Open UDP after the restart`. The task runs at your next sign-in, with administrator rights and no prompt. It is there from the start because Windows can also restart in the middle of a run: UDP then offers to continue with the steps that are left (see [order-of-operations.md](order-of-operations.md)). If you run UDP again before the restart, the first measurement is kept, so the report shows what both runs changed.
+3. **After the restart:** about 10 seconds after you sign in, UDP starts. A small "UDP is starting" window shows at once, then the "What changed" window. UDP removes the task when you close that window. If Windows restarts once more before that, the report comes back.
 4. **Waiting:** UDP waits until Windows has settled: the PC has been on for at least 4 minutes and the processor has stayed below 25% for 30 seconds. After 10 minutes it measures anyway. Meanwhile it reads the processor load and the RAM in use every 5 seconds, in the background, so the window stays responsive even while Windows is busy.
 5. **After:** UDP measures again, shows the comparison, and saves it in `C:\ProgramData\UDP\reports` as `report_<date>.json` and `report_<date>.txt`. Then it deletes its copy in `C:\ProgramData\UDP\app`.
 6. **Measure again:** right after a debloat, Windows keeps working in the background for a while (search index, antivirus scan of the changed files, finishing app removals), and that holds RAM. If the PC was still busy, click **Measure again** a few minutes later: UDP reads the RAM for 30 seconds, measures everything again and saves a new report.
@@ -33,8 +33,8 @@ Later, the welcome page shows when UDP last ran and has a button to open that re
 
 ## Turning it off
 
-Untick *After the restart, show what changed* on the summary page. If you change your mind after a run, delete the task `\UDP\Before and after report` in Task Scheduler. UDP also removes it by itself the next time it starts.
+Untick *After the restart, show what changed* on the summary page. UDP then removes its task at the end of the run. If you change your mind after a run, delete the task `\UDP\Open UDP after the restart` in Task Scheduler.
 
 ## state.json
 
-`C:\ProgramData\UDP\state.json` stores the "before" measurement and your last run, together with the browser policies UDP can undo. Please do not delete it: without it UDP cannot show the report or undo those policies.
+`C:\ProgramData\UDP\state.json` stores the "before" measurement and how far your last run got, together with the browser policies UDP can undo. Please do not delete it: without it UDP cannot show the report, continue a run that was cut off or undo those policies. If the file is ever damaged, UDP keeps a copy as `state.json.damaged`.

@@ -8,7 +8,8 @@ function Test-UdpIsAdmin {
 }
 
 function Test-UdpInternet {
-    foreach ($uri in 'https://api.github.com', 'https://www.microsoft.com') {
+    # Not api.github.com: every question to it counts against GitHub's hourly limit.
+    foreach ($uri in 'https://github.com', 'https://www.microsoft.com') {
         try {
             $null = Invoke-WebRequest -Uri $uri -Method Head -UseBasicParsing -TimeoutSec 10 -UserAgent 'UDP' -ErrorAction Stop
             return $true
@@ -118,6 +119,12 @@ function Get-UdpArchitecture {
     return 'x86'
 }
 
+# Joined to a company domain? Windows only applies the default associations policy there.
+function Test-UdpDomainJoined {
+    $computer = Get-CimInstance -ClassName Win32_ComputerSystem -ErrorAction SilentlyContinue
+    return [bool]($computer -and $computer.PartOfDomain)
+}
+
 function Get-UdpSystemInfo {
     $os = Get-CimInstance -ClassName Win32_OperatingSystem
     $build = [int]$os.BuildNumber
@@ -140,6 +147,7 @@ function Get-UdpSystemInfo {
         PSVersion         = $PSVersionTable.PSVersion.ToString()
         PSEdition         = $PSVersionTable.PSEdition
         IsAdmin           = Test-UdpIsAdmin
+        DomainJoined      = Test-UdpDomainJoined
         Internet          = Test-UdpInternet
         Winget            = [bool]$wingetVersion
         WingetVersion     = $wingetVersion

@@ -80,6 +80,6 @@ function Invoke-UdpAutoruns {
         (New-UdpButton 'skip' 'Skip this step'))
     if ($answer -ne 'launch') { return New-UdpStepResult -Status Skipped -Message 'Skipped by you.' }
 
-    Invoke-UdpInteractiveProcess -FilePath $exe -WaitForProcessName ([System.IO.Path]::GetFileNameWithoutExtension($exe)) | Out-Null
-    return New-UdpStepResult -Status Success -Message 'Autoruns was opened and closed.'
+    $run = Invoke-UdpInteractiveProcess -FilePath $exe -Label 'Autoruns' -WaitForProcessName ([System.IO.Path]::GetFileNameWithoutExtension($exe))
+    return New-UdpToolResult -Run $run -Name 'Autoruns'
 }

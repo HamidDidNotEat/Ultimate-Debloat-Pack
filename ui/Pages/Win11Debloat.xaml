@@ -11,7 +11,7 @@
 
         <TextBlock Text="How do you want to choose?" Style="{StaticResource SectionTitle}"/>
         <RadioButton x:Name="ModeDefaults" GroupName="W11DMode" IsChecked="True" Content="Recommended settings: Win11Debloat's default preset, runs by itself without a window"/>
-        <CheckBox x:Name="RemoveDefaultAppsCheck" IsChecked="True" Margin="22,4,0,2" Content="Also remove Win11Debloat's recommended selection of apps"/>
+        <CheckBox x:Name="RemoveDefaultAppsCheck" IsChecked="True" Margin="22,4,0,2" Content="Also remove the apps Win11Debloat recommends removing (UDP shows you the list first)"/>
         <RadioButton x:Name="ModeWindow" GroupName="W11DMode" Margin="0,8,0,0" Content="Choose everything yourself in Win11Debloat's own window"/>
         <TextBlock Style="{StaticResource Muted}" Margin="22,0,0,6"
                    Text="Every app and every setting, with Raphire's own descriptions, in English like UDP. UDP shows a short guide first, then waits until you close the window."/>
@@ -20,16 +20,16 @@
             <StackPanel>
                 <TextBlock Text="What the recommended settings change" Style="{StaticResource SectionTitle}" Margin="0,0,0,4"/>
                 <TextBlock Style="{StaticResource Body}"
-                           Text="Win11Debloat's own default preset: turns off telemetry and targeted ads, tips and suggestions, lock screen tips, Edge ads, Bing web results and Store suggestions in search, Copilot, Recall, Click to Do and the AI service auto-start; disables widgets; hides the Chat icon; shows file extensions; hides 3D Objects; turns off network access during Modern Standby. With the box above ticked, it also removes the apps Win11Debloat recommends removing (games, news, weather and similar)."/>
+                           Text="Win11Debloat's own default preset: turns off telemetry and targeted ads, tips and suggestions, lock screen tips, Edge ads, Bing web results and Store suggestions in search, Copilot, Recall, Click to Do and the AI service auto-start; disables widgets; hides the Chat icon; shows file extensions; hides 3D Objects; turns off network access during Modern Standby. With the box above ticked, it also removes preinstalled apps: news, weather, games and social apps, but also everyday ones such as Clock, Sticky Notes, Microsoft To Do, Teams, Sound Recorder, Quick Assist and Spotify. During the run, UDP shows the ones that are on this PC, and you untick what you want to keep."/>
                 <TextBlock Text="In Win11Debloat's own window" Style="{StaticResource SectionTitle}"/>
                 <TextBlock Style="{StaticResource Body}"
                            Text="Its 'Default Mode' button starts from the same recommended choices, and you can change anything before clicking 'Apply Changes'. Untick its 'Create a system restore point' option (UDP has already made one) and leave Microsoft Edge to UDP's Edge removal step."/>
                 <TextBlock Text="Risks" Style="{StaticResource SectionTitle}"/>
                 <TextBlock Style="{StaticResource Body}"
-                           Text="A removed app is gone until you reinstall it from the Microsoft Store. Some tweaks hide features you might use (widgets, Copilot). Explorer may restart, so the screen can flicker."/>
+                           Text="A removed app is gone until you put it back. Some tweaks hide features you might use (widgets, Copilot). Explorer may restart, so the screen can flicker."/>
                 <TextBlock Text="How to undo" Style="{StaticResource SectionTitle}"/>
                 <TextBlock Style="{StaticResource Body}"
-                           Text="Win11Debloat saves a registry backup before it changes anything and can restore it from its own window (run Win11Debloat again). Reinstall removed apps from the Microsoft Store. The restore point UDP creates first undoes everything at once."/>
+                           Text="Win11Debloat saves a registry backup before it changes anything and can restore it from its own window (run Win11Debloat again). Removed apps come back with &quot;Put apps back&quot; on UDP's first page. The restore point UDP creates first undoes everything at once."/>
             </StackPanel>
         </Border>
 

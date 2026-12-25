@@ -32,13 +32,13 @@
 
         <Border x:Name="PolicyWarning" Style="{StaticResource WarningBox}">
             <StackPanel>
-                <TextBlock Text="Please read: how these two options work" Style="{StaticResource Body}" FontWeight="SemiBold"/>
+                <TextBlock Text="Please read: how these options work" Style="{StaticResource Body}" FontWeight="SemiBold"/>
                 <TextBlock Style="{StaticResource Body}"
-                           Text="Windows does not let programs change your taskbar or your default apps directly. UDP therefore uses two policies built into Windows, the ones companies use: the taskbar layout policy and the default associations policy, each with a small file in C:\ProgramData\UDP."/>
+                           Text="Windows does not let programs change your taskbar or your default apps directly. UDP therefore uses policies built into Windows, the ones companies use: the taskbar layout policy and, only on PCs joined to a company domain, the default associations policy. Each has a small file in C:\ProgramData\UDP."/>
                 <TextBlock Style="{StaticResource Body}"
                            Text="Windows applies them once, at your next sign-in (after the restart at the end). Afterwards you can still unpin or move anything and choose other default apps in Settings: Windows does not change them back. Windows may mention that some settings are managed by your organization."/>
                 <TextBlock Style="{StaticResource Body}" Margin="0"
-                           Text="To remove both policies, use 'Revert browser policies created by UDP' on the welcome page. Your current pins and default apps then stay as they are."/>
+                           Text="To remove these policies, use 'Revert browser policies created by UDP' on the welcome page. Your current pins and default apps then stay as they are."/>
             </StackPanel>
         </Border>
 
@@ -51,7 +51,7 @@
                            Text="Language: Firefox is installed in English. Chrome and Brave get English as their recommended language (policy ApplicationLocaleValue): they open in English, and you can still choose another language in their settings."/>
                 <TextBlock Text="Default browser" Style="{StaticResource SectionTitle}"/>
                 <TextBlock Style="{StaticResource Body}"
-                           Text="UDP never forges the protected settings where Windows stores your default apps. With 'Make this browser the default' ticked, it uses the default associations policy (Windows Pro, Enterprise or Education). Otherwise, and on Windows Home, it opens Settings > Default apps at the end of this step and shows you the two clicks needed."/>
+                           Text="UDP never forges the protected settings where Windows stores your default apps. On PCs joined to a company domain it can use the default associations policy (the box above). Windows ignores that policy everywhere else, so there UDP opens Settings > Default apps at the end of this step and shows you the two clicks needed."/>
                 <TextBlock Text="How to undo" Style="{StaticResource SectionTitle}"/>
                 <TextBlock Style="{StaticResource Body}"
                            Text="Uninstall the browser from Settings > Apps. Remove the extension and language policies with 'Revert browser policies created by UDP' on the welcome page, or run: UDP.ps1 -RevertBrowserPolicies. Only the entries UDP added are removed."/>

@@ -1,0 +1,85 @@
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Ultimate Debloat Pack - put apps back"
+        Width="760" Height="700" MinWidth="560" MinHeight="420"
+        WindowStartupLocation="CenterScreen"
+        Background="{StaticResource BackgroundBrush}"
+        FontFamily="Segoe UI">
+    <DockPanel Margin="24,20,24,16">
+        <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="0,0,0,12">
+            <Image x:Name="Logo" Width="44" Height="44" Margin="0,0,12,0" VerticalAlignment="Center"/>
+            <StackPanel VerticalAlignment="Center">
+                <TextBlock x:Name="TitleText" Text="Put apps back" Style="{StaticResource PageTitle}" Margin="0"/>
+                <TextBlock x:Name="Subtitle" Style="{StaticResource Muted}" Margin="0"/>
+            </StackPanel>
+        </StackPanel>
+
+        <Grid DockPanel.Dock="Bottom" Margin="0,12,0,0">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="Auto"/>
+            </Grid.ColumnDefinitions>
+            <TextBlock x:Name="StatusText" Style="{StaticResource Muted}" Margin="0,0,12,0" VerticalAlignment="Center"/>
+            <StackPanel Grid.Column="1" Orientation="Horizontal">
+                <Button x:Name="CloseButton" Content="Close" Style="{StaticResource SecondaryButton}"/>
+                <Button x:Name="ListButton" Content="Back to the list" Style="{StaticResource SecondaryButton}" Visibility="Collapsed"/>
+                <Button x:Name="PutBackButton" Content="Put back" Style="{StaticResource PrimaryButton}"/>
+            </StackPanel>
+        </Grid>
+
+        <!-- What is happening right now, as on the Run page -->
+        <Border x:Name="ActivityBox" DockPanel.Dock="Bottom" Style="{StaticResource InfoBox}" Margin="0,10,0,0" Visibility="Collapsed">
+            <StackPanel>
+                <TextBlock x:Name="ActivityText" Style="{StaticResource Body}"/>
+                <ProgressBar x:Name="ActivityProgress" Height="4" Margin="0,2,0,4" Foreground="{StaticResource AccentBrush}"/>
+                <Button x:Name="ActivityButton" Style="{StaticResource SecondaryButton}" HorizontalAlignment="Left" Margin="0,4,0,2"/>
+            </StackPanel>
+        </Border>
+
+        <DockPanel x:Name="FindPanel" DockPanel.Dock="Top" Margin="0,0,0,10" Visibility="Collapsed">
+            <TextBlock Text="Find an app:" Style="{StaticResource Body}" Margin="0,0,10,0" VerticalAlignment="Center"/>
+            <TextBox x:Name="FindBox" FontSize="13" Padding="6,4" MaxLength="60"/>
+        </DockPanel>
+
+        <ScrollViewer x:Name="Scroll" VerticalScrollBarVisibility="Auto">
+            <StackPanel Margin="0,0,6,0">
+                <Border x:Name="WarningBox" Style="{StaticResource WarningBox}" Margin="0,0,0,10" Visibility="Collapsed">
+                    <StackPanel>
+                        <TextBlock x:Name="WarningText" Style="{StaticResource Body}" Margin="0"/>
+                        <Button x:Name="WarningButton" Content="Get it from the Microsoft Store" Style="{StaticResource SecondaryButton}"
+                                HorizontalAlignment="Left" Margin="0,8,0,2" Visibility="Collapsed"/>
+                    </StackPanel>
+                </Border>
+
+                <Border x:Name="WaitBox" Style="{StaticResource InfoBox}" Margin="0,0,0,10" Visibility="Collapsed">
+                    <StackPanel>
+                        <TextBlock Text="Looking at what is installed on this PC..." Style="{StaticResource Body}"/>
+                        <ProgressBar IsIndeterminate="True" Height="4" Margin="0,2,0,2" Foreground="{StaticResource AccentBrush}"/>
+                    </StackPanel>
+                </Border>
+
+                <StackPanel x:Name="ListPanel" Visibility="Collapsed">
+                    <Border x:Name="RemovedCard" Style="{StaticResource Card}">
+                        <StackPanel>
+                            <TextBlock Text="Uninstalled on this PC" Style="{StaticResource SectionTitle}" Margin="0,0,0,2"/>
+                            <TextBlock x:Name="RemovedNote" Style="{StaticResource Muted}"/>
+                            <StackPanel x:Name="RemovedList"/>
+                        </StackPanel>
+                    </Border>
+                    <Border x:Name="KnownCard" Style="{StaticResource Card}">
+                        <StackPanel>
+                            <TextBlock Text="Not in the list?" Style="{StaticResource SectionTitle}" Margin="0,0,0,2"/>
+                            <TextBlock Style="{StaticResource Muted}"
+                                       Text="These common apps are not on this PC. Perhaps they were uninstalled before UDP kept a list."/>
+                            <StackPanel x:Name="KnownList"/>
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
+
+                <Border x:Name="RunCard" Style="{StaticResource Card}" Visibility="Collapsed">
+                    <StackPanel x:Name="RunList"/>
+                </Border>
+            </StackPanel>
+        </ScrollViewer>
+    </DockPanel>
+</Window>

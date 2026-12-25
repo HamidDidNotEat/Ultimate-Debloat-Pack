@@ -25,7 +25,7 @@ With these, Edge's own uninstaller accepts to run in every country. The script d
 
 ## How UDP runs it
 
-1. Downloads the pinned revision and checks its SHA256. A mismatch skips the step.
+1. Downloads the pinned revision and checks its SHA256. A file that does not match is deleted and downloaded once more; if it fails again, the step is skipped.
 2. Runs it unchanged with `powershell.exe -NoProfile -ExecutionPolicy Bypass -File ...`, with no window, and streams its output into the log.
 3. Waits until both Edge's entry in *Settings > Apps* and `msedge.exe` are gone: up to 5 minutes, or 15 seconds when the script stopped with an error (Edge's uninstaller then normally did not run).
 4. Checks the result. The step succeeds when Edge is gone and WebView2 is still present. Otherwise the step fails, the log says exactly what is left and shows the last lines of Edge's own uninstaller log (`msedge_installer.log`).
@@ -90,5 +90,5 @@ Then repair Edge (*Settings > Apps > Installed apps > Microsoft Edge > Modify > 
 
 ## How to undo
 
-- Reinstall Edge from <https://www.microsoft.com/edge>.
+- Start UDP and click [Put apps back](put-apps-back.md) on the first page, or install Edge from <https://www.microsoft.com/edge>.
 - Or use the System Restore point UDP created at the start.

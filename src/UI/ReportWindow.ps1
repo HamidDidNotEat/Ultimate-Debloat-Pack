@@ -13,17 +13,8 @@ function New-UdpReportWindow {
         $controls[$name] = $window.FindName($name)
     }
 
-    $logoPath = Join-Path $Context.Root 'ui\logo.png'
-    if (Test-Path -LiteralPath $logoPath) {
-        $logo = New-Object System.Windows.Media.Imaging.BitmapImage
-        $logo.BeginInit()
-        $logo.UriSource = New-Object System.Uri($logoPath)
-        $logo.CacheOption = [System.Windows.Media.Imaging.BitmapCacheOption]::OnLoad
-        $logo.EndInit()
-        $window.Icon = $logo
-        $controls.Logo.Source = $logo
-    }
-
+    Set-UdpWindowLogo -Window $window -Image $controls.Logo -Root $Context.Root
+    Set-UdpWindowFit -Window $window
     $controls.Subtitle.Text = "Run of $(Format-UdpDate $LastRun.date) with UDP $($LastRun.version)"
     $controls.OpenFolderButton.Add_Click({
             $folder = Join-Path $env:ProgramData 'UDP\reports'
@@ -224,6 +215,7 @@ function Show-UdpReportWindow {
         $window.Owner = $Owner
         $window.WindowStartupLocation = 'CenterOwner'
     }
+    else { Start-UdpShowListener -Window $window -Context $Context }
 
     if ($Measure) {
         $script:UdpReport.Controls.WaitText.Text = 'Waiting for Windows to settle before measuring...'
@@ -252,22 +244,25 @@ function Show-UdpReportWindow {
     if ($script:UdpReport.Timer) { $script:UdpReport.Timer.Stop() }
 }
 
-# UDP.ps1 -Report: started once by the scheduled task after the restart.
+# UDP.ps1 -AfterRestart, after a finished run: started once by the scheduled task.
 function Show-UdpReportMode {
     param([Parameter(Mandatory)][hashtable]$Context)
 
-    Unregister-UdpReportTask
-    $lastRun = (Get-UdpState).LastRun
-    if (-not $lastRun -or -not $lastRun.before) {
-        Write-UdpLog 'No "before" measurement was found; there is nothing to compare.' -Level Warning
-        return
+    try {
+        $lastRun = (Get-UdpState).LastRun
+        if (-not $lastRun -or -not $lastRun.before) {
+            Write-UdpLog 'No "before" measurement was found; there is nothing to compare.' -Level Warning
+            return
+        }
+        Initialize-UdpApplication -Root $Context.Root
+        Show-UdpReportWindow -Context $Context -LastRun $lastRun -Measure:(Test-UdpReportPending -LastRun $lastRun)
     }
-    Initialize-UdpApplication -Root $Context.Root
-    Show-UdpReportWindow -Context $Context -LastRun $lastRun -Measure:([bool]$lastRun.reportPending)
-
-    # The copy of UDP kept for this report is no longer needed.
-    $copy = Join-Path $env:ProgramData 'UDP\app'
-    if ((Resolve-Path -LiteralPath $Context.Root).Path.TrimEnd('\') -eq $copy) {
-        Remove-Item -LiteralPath $copy -Recurse -Force -ErrorAction SilentlyContinue
+    finally {
+        # Only now: if Windows restarts once more while the report is still waiting, it comes back.
+        # A report window that was closed early is not brought back.
+        try { Set-UdpReportDone } catch { Write-UdpLog "Could not mark the report as done: $($_.Exception.Message)" -Level Warning }
+        # Some apps only go with the restart or at the sign-in after it.
+        [void](Save-UdpUninstalledApps -Context $Context -By 'the last run of UDP')
+        Unregister-UdpRestartTask -Context $Context
     }
 }

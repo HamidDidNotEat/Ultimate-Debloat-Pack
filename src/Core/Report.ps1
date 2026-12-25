@@ -1,9 +1,13 @@
 # Before/after report. UDP measures the PC when a run starts, then opens once more after the
 # restart (a one-time scheduled task at the next sign-in), waits until Windows has settled,
 # measures again and shows what changed. Reports are saved in %ProgramData%\UDP\reports.
+# The same task brings UDP back when Windows restarts in the middle of a run, so the run can be
+# continued.
 
-$script:UdpReportTaskPath = '\UDP\'
-$script:UdpReportTaskName = 'Before and after report'
+$script:UdpTaskPath = '\UDP\'
+$script:UdpTaskName = 'Open UDP after the restart'
+# The task of UDP 0.1.8 to 0.1.19.
+$script:UdpOldTaskNames = @('Before and after report')
 
 # What the report compares. LowerIsBetter decides whether a change is shown as an improvement.
 $script:UdpReportMetrics = @(
@@ -168,68 +172,98 @@ function Get-UdpReportRows {
     return $rows
 }
 
-# Remembers this run (date, version, step results and the "before" snapshot) in state.json.
-function Save-UdpLastRun {
-    param([hashtable]$Context, $Before, [object[]]$Results, [bool]$ReportPending)
-    $state = Get-UdpState
-    $state.LastRun = [ordered]@{
-        date          = (Get-Date).ToString('s')
-        version       = $Context.Config.project.version
-        logFile       = $Context.LogFile
-        results       = @($Results | ForEach-Object { [ordered]@{ name = $_.Name; status = $_.Status } })
-        before        = $Before
-        after         = $null
-        reportPending = $ReportPending
-        reportFile    = $null
-    }
-    Save-UdpState -State $state
+# Where UDP keeps a copy of itself for the restart: the one-liner deletes its own copy when UDP closes.
+function Get-UdpAppCopyPath {
+    return (Join-Path $env:ProgramData 'UDP\app')
 }
 
-# Keeps a copy of UDP in %ProgramData%\UDP\app for the run after the restart: the one-liner deletes
-# its own copy when UDP closes.
-function Copy-UdpAppForReport {
-    param([hashtable]$Context)
-    $target = Join-Path $env:ProgramData 'UDP\app'
-    if ((Resolve-Path -LiteralPath $Context.Root).Path.TrimEnd('\') -eq $target) { return $target }
-    if (Test-Path -LiteralPath $target) { Remove-Item -LiteralPath $target -Recurse -Force -ErrorAction SilentlyContinue }
-    New-Item -ItemType Directory -Path $target -Force | Out-Null
+function Test-UdpRunsFromCopy {
+    param([Parameter(Mandatory)][hashtable]$Context)
+    $root = (Resolve-Path -LiteralPath $Context.Root).ProviderPath.TrimEnd('\')
+    return ($root -eq (Get-UdpAppCopyPath))
+}
+
+# Only administrators may change this folder, everybody may read it. By default any program can add
+# files to a folder in %ProgramData%, and what is in here is started with administrator rights.
+function Protect-UdpFolder {
+    param([Parameter(Mandatory)][string]$Path)
+    # A link would hand these rights to whatever it points at.
+    if ((Get-Item -LiteralPath $Path -Force).Attributes -band [System.IO.FileAttributes]::ReparsePoint) { throw "$Path is a link to another folder." }
+    $system = New-Object System.Security.Principal.SecurityIdentifier('S-1-5-18')
+    $administrators = New-Object System.Security.Principal.SecurityIdentifier('S-1-5-32-544')
+    $users = New-Object System.Security.Principal.SecurityIdentifier('S-1-5-32-545')
+    $security = New-Object System.Security.AccessControl.DirectorySecurity
+    $security.SetAccessRuleProtection($true, $false)
+    $security.SetOwner($administrators)
+    foreach ($rule in @(@($system, 'FullControl'), @($administrators, 'FullControl'), @($users, 'ReadAndExecute'))) {
+        $security.AddAccessRule((New-Object System.Security.AccessControl.FileSystemAccessRule($rule[0], $rule[1], 'ContainerInherit, ObjectInherit', 'None', 'Allow')))
+    }
+    [System.IO.Directory]::SetAccessControl($Path, $security)
+}
+
+function Copy-UdpApp {
+    param([Parameter(Mandatory)][hashtable]$Context)
+    $target = Get-UdpAppCopyPath
+    if (Test-UdpRunsFromCopy -Context $Context) { return $target }
+    if (Test-Path -LiteralPath $target) { Remove-Item -LiteralPath $target -Recurse -Force -ErrorAction Stop }
+    New-Item -ItemType Directory -Path $target -ErrorAction Stop | Out-Null
+    # Before anything is copied into it.
+    Protect-UdpFolder -Path $target
     foreach ($item in 'UDP.ps1', 'src', 'ui', 'config') {
-        Copy-Item -LiteralPath (Join-Path $Context.Root $item) -Destination $target -Recurse -Force
+        Copy-Item -LiteralPath (Join-Path $Context.Root $item) -Destination $target -Recurse -Force -ErrorAction Stop
     }
     return $target
 }
 
+function Remove-UdpAppCopy {
+    $copy = Get-UdpAppCopyPath
+    if (Test-Path -LiteralPath $copy) { Remove-Item -LiteralPath $copy -Recurse -Force -ErrorAction SilentlyContinue }
+}
+
 # One-time task: 10 seconds after the next sign-in of the user who ran UDP, with administrator
-# rights and no prompt. UDP removes the task as soon as it starts. The report window itself waits
-# until Windows has settled before it measures, so it does not need to start later.
-function Register-UdpReportTask {
-    param([hashtable]$Context)
-    $app = Copy-UdpAppForReport -Context $Context
+# rights and no prompt. Registered when a run starts and removed by UDP when nothing is left to do
+# after a restart. The report window itself waits until Windows has settled before it measures, so
+# it does not need to start later.
+function Register-UdpRestartTask {
+    param([Parameter(Mandatory)][hashtable]$Context)
+    $app = Copy-UdpApp -Context $Context
     $user = [Security.Principal.WindowsIdentity]::GetCurrent().Name
     $powershell = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
-    $arguments = "-NoProfile -ExecutionPolicy Bypass -STA -WindowStyle Hidden -File `"$(Join-Path $app 'UDP.ps1')`" -Report"
+    $arguments = "-NoProfile -ExecutionPolicy Bypass -STA -WindowStyle Hidden -File `"$(Join-Path $app 'UDP.ps1')`" -AfterRestart"
 
     $action = New-ScheduledTaskAction -Execute $powershell -Argument $arguments
     $trigger = New-ScheduledTaskTrigger -AtLogOn -User $user
     $trigger.Delay = 'PT10S'
     $principal = New-ScheduledTaskPrincipal -UserId $user -LogonType Interactive -RunLevel Highest
-    $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit (New-TimeSpan -Hours 1)
-    Register-ScheduledTask -TaskPath $script:UdpReportTaskPath -TaskName $script:UdpReportTaskName -Action $action -Trigger $trigger `
-        -Principal $principal -Settings $settings -Description 'Ultimate Debloat Pack: shows the before/after report once after the restart, then removes itself.' -Force | Out-Null
-    Write-UdpLog "Scheduled the before/after report for the next sign-in of $user (task $($script:UdpReportTaskPath)$($script:UdpReportTaskName))." -Level Info
+    # No time limit (0): a continued run can take hours, and Windows ends a task that is over its
+    # limit. Priority 5 is the normal one; tasks get a lower one by default.
+    $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit (New-TimeSpan -Seconds 0) -Priority 5
+    Register-ScheduledTask -TaskPath $script:UdpTaskPath -TaskName $script:UdpTaskName -Action $action -Trigger $trigger `
+        -Principal $principal -Settings $settings -Description 'Ultimate Debloat Pack: opens UDP once after the restart, to show the before/after report or to continue a run that was interrupted. UDP removes it by itself.' -Force -ErrorAction Stop | Out-Null
+    Write-UdpLog "If Windows restarts, UDP opens again after the next sign-in of $user (task $($script:UdpTaskPath)$($script:UdpTaskName))." -Level Info
+}
+
+function Test-UdpRestartTask {
+    $ErrorActionPreference = 'Continue'
+    $null = & (Join-Path $env:SystemRoot 'System32\schtasks.exe') /Query /TN "$($script:UdpTaskPath)$($script:UdpTaskName)" 2>$null
+    return ($LASTEXITCODE -eq 0)
 }
 
 # Uses schtasks.exe, which answers at once: the ScheduledTasks module can take several seconds to
-# load right after sign-in, and after the restart this runs before the report window appears.
-function Unregister-UdpReportTask {
+# load right after sign-in. The copy of UDP goes with the task, unless this UDP runs from it.
+function Unregister-UdpRestartTask {
+    param([Parameter(Mandatory)][hashtable]$Context)
     $ErrorActionPreference = 'Continue'
     $schtasks = Join-Path $env:SystemRoot 'System32\schtasks.exe'
-    $name = "$($script:UdpReportTaskPath)$($script:UdpReportTaskName)"
-    $null = & $schtasks /Query /TN $name 2>$null
-    if ($LASTEXITCODE -ne 0) { return }
-    $null = & $schtasks /Delete /TN $name /F 2>$null
-    if ($LASTEXITCODE -eq 0) { Write-UdpLog 'Removed the one-time report task.' -Level Info }
-    else { Write-UdpLog "Could not remove the one-time report task $name (schtasks exit code $LASTEXITCODE)." -Level Warning }
+    foreach ($task in @($script:UdpTaskName) + $script:UdpOldTaskNames) {
+        $name = "$($script:UdpTaskPath)$task"
+        $null = & $schtasks /Query /TN $name 2>$null
+        if ($LASTEXITCODE -ne 0) { continue }
+        $null = & $schtasks /Delete /TN $name /F 2>$null
+        if ($LASTEXITCODE -eq 0) { Write-UdpLog "Removed the one-time task $name." -Level Info }
+        else { Write-UdpLog "Could not remove the one-time task $name (schtasks exit code $LASTEXITCODE)." -Level Warning }
+    }
+    if (-not (Test-UdpRunsFromCopy -Context $Context)) { Remove-UdpAppCopy }
 }
 
 # Saves the finished report (JSON for UDP, text for people) and marks it done in state.json.
@@ -250,13 +284,7 @@ function Save-UdpReport {
     }
     [System.IO.File]::WriteAllText($text, ($lines -join "`r`n"), (New-Object System.Text.UTF8Encoding($false)))
 
-    $state = Get-UdpState
-    if ($state.LastRun) {
-        $state.LastRun.after = $After
-        $state.LastRun.reportPending = $false
-        $state.LastRun.reportFile = $json
-        Save-UdpState -State $state
-    }
+    Set-UdpReportDone -After $After -File $json
     Write-UdpLog "Report saved: $text" -Level Info
     return $json
 }

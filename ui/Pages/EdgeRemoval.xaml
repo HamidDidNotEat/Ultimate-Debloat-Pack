@@ -40,7 +40,7 @@
                            Text="This step runs after the browser step, so another browser is already installed when Edge is removed."/>
                 <TextBlock Text="How to undo" Style="{StaticResource SectionTitle}"/>
                 <TextBlock Style="{StaticResource Body}"
-                           Text="Reinstall Edge from microsoft.com/edge, or use UDP's restore point."/>
+                           Text="Click &quot;Put apps back&quot; on UDP's first page, install Edge from microsoft.com/edge, or use UDP's restore point."/>
             </StackPanel>
         </Border>
 

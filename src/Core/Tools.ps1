@@ -1,7 +1,7 @@
 # Getting a verified copy of a portable tool (ShutUp10++, Autoruns).
-# Sources are tried in the order set by "preferredSource" in config/tools.json.
-# A download or install failure moves on to the next source. A signature mismatch stops
-# immediately: the step is skipped and the reason is logged.
+# Sources are tried in the order set by "preferredSource" in config/tools.json. When one fails, the
+# next one is tried. A file that does not pass its signature check is deleted, never run; if no
+# source gives a file that passes, the step is skipped and the reason is logged.
 
 function Get-UdpPortableTool {
     param(
@@ -18,6 +18,7 @@ function Get-UdpPortableTool {
     $order = @('direct', 'winget')
     if ($tool.preferredSource -eq 'winget') { $order = @('winget', 'direct') }
 
+    $unsafe = ''
     foreach ($source in $order) {
         try {
             if ($source -eq 'direct' -and $tool.direct) {
@@ -31,13 +32,15 @@ function Get-UdpPortableTool {
                 return Get-UdpPortableFromWinget -Context $Context -Tool $tool -ExeName $ExeName
             }
         }
-        catch [System.Security.SecurityException] {
+        catch [System.OperationCanceledException] {
             throw
         }
         catch {
+            if ($_.Exception -is [System.Security.SecurityException]) { $unsafe = $_.Exception.Message }
             Write-UdpLog "Getting $($tool.name) via $source failed: $($_.Exception.Message)" -Level Warning
         }
     }
+    if ($unsafe) { throw (New-Object System.Security.SecurityException("$unsafe The step is skipped for safety.")) }
     throw "Could not get a verified copy of $($tool.name) from any source."
 }
 
@@ -48,27 +51,35 @@ function Assert-UdpSignature {
     )
     $check = Test-UdpSignature -Path $Path -ExpectedSigner $Tool.integrity.expectedSigner
     if (-not $check.Valid) {
-        throw (New-Object System.Security.SecurityException("$($Tool.name) failed the signature check ($($check.Reason)). The step is skipped for safety."))
+        throw (New-Object System.Security.SecurityException("$($Tool.name) failed the signature check ($($check.Reason))."))
     }
 }
 
+# The vendor's own download. What is checked is the program itself, so an archive is unpacked first.
+# As in Get-UdpCheckedFile, a copy that fails is downloaded once more before it is given up.
 function Get-UdpPortableFromDirect {
     param([hashtable]$Context, [string]$ToolId, $Tool, [string]$ExeName)
 
-    $folder = New-UdpWorkFolder -Context $Context -Name $ToolId
-    $file = Join-Path $folder $Tool.direct.fileName
-    Invoke-UdpDownload -Uri $Tool.direct.url -OutFile $file | Out-Null
-
-    $exe = $file
-    if ($Tool.direct.archive -eq 'zip') {
-        $extracted = Join-Path $folder 'extracted'
-        Expand-Archive -LiteralPath $file -DestinationPath $extracted -Force
-        $exe = Get-ChildItem -LiteralPath $extracted -Recurse -File -Filter $ExeName | Select-Object -First 1 -ExpandProperty FullName
-        if (-not $exe) { throw "$ExeName was not found in $($Tool.direct.fileName)." }
+    foreach ($attempt in 1, 2) {
+        $folder = New-UdpWorkFolder -Context $Context -Name $ToolId
+        $file = Join-Path $folder $Tool.direct.fileName
+        Invoke-UdpDownload -Uri $Tool.direct.url -OutFile $file -Label $Tool.name | Out-Null
+        try {
+            $exe = $file
+            if ($Tool.direct.archive -eq 'zip') {
+                $extracted = Join-Path $folder 'extracted'
+                Expand-Archive -LiteralPath $file -DestinationPath $extracted -Force -ErrorAction Stop
+                $exe = Get-ChildItem -LiteralPath $extracted -Recurse -File -Filter $ExeName | Select-Object -First 1 -ExpandProperty FullName
+                if (-not $exe) { throw "$ExeName was not found in $($Tool.direct.fileName)." }
+            }
+            Assert-UdpSignature -Path $exe -Tool $Tool
+            return $exe
+        }
+        catch {
+            if ($attempt -eq 2) { throw }
+            Write-UdpLog "$($Tool.name) may have been damaged on the way ($($_.Exception.Message)); downloading it once more." -Level Warning
+        }
     }
-
-    Assert-UdpSignature -Path $exe -Tool $Tool
-    return $exe
 }
 
 function Get-UdpPortableFromWinget {
@@ -82,6 +93,14 @@ function Get-UdpPortableFromWinget {
 
     $install = Install-UdpWingetPackage -Context $Context -Id $Tool.winget
     if (-not $install.Success) { throw "winget install failed (exit code $($install.ExitCode))." }
+    if (-not $wasInstalled) {
+        # Not one of your programs: it comes and goes with this run.
+        if ($null -ne $Context.OwnTools) { [void]$Context.OwnTools.Add("*\$($Tool.winget)_*") }
+        Register-UdpCleanup -Description "Uninstall $($Tool.name) (installed by winget for this run only)" -Data @{ Id = $Tool.winget } -Action {
+            param($Context, $Data)
+            Uninstall-UdpWingetPackage -Context $Context -Id $Data.Id | Out-Null
+        }
+    }
 
     $candidates = @(Find-UdpWingetPortableFile -Id $Tool.winget -Filter $ExeName)
     if ($candidates.Count -eq 0) { $candidates = @(Find-UdpWingetPortableFile -Id $Tool.winget -Filter '*.exe') }
@@ -90,11 +109,5 @@ function Get-UdpPortableFromWinget {
     $exe = $candidates[0].FullName
     Assert-UdpSignature -Path $exe -Tool $Tool
 
-    if (-not $wasInstalled) {
-        Register-UdpCleanup -Description "Uninstall $($Tool.name) (installed by winget for this run only)" -Data @{ Id = $Tool.winget } -Action {
-            param($Context, $Data)
-            Uninstall-UdpWingetPackage -Context $Context -Id $Data.Id | Out-Null
-        }
-    }
     return $exe
 }

@@ -3,7 +3,7 @@
 - **Author:** O&O Software GmbH
 - **Source:** <https://www.oo-software.com/en/shutup10> (freeware)
 - **How UDP gets it:**
-  - First choice: the vendor's direct download `https://dl5.oo-software.com/files/ooshutup10/OOSU10.exe`. It must be Authenticode-signed by **O&O Software GmbH**, otherwise the step is skipped.
+  - First choice: the vendor's direct download `https://dl5.oo-software.com/files/ooshutup10/OOSU10.exe`. It must be Authenticode-signed by **O&O Software GmbH**. A copy that is not is deleted and downloaded once more, then winget is tried; it is never run.
   - Fallback: winget package `OO-Software.ShutUp10`, uninstalled again at the end.
   - It is portable, so the direct download leaves nothing installed. Set `preferredSource` to `"winget"` in `config/tools.json` to try winget first.
 
@@ -21,7 +21,7 @@ ShutUp10++ shows Windows privacy, telemetry and app-permission settings as a lis
 1. *Actions > Apply only recommended settings*.
 2. Optionally review the yellow items one by one.
 3. If ShutUp10++ offers to create a restore point, you can decline: UDP already made one.
-4. Close ShutUp10++ with the X. UDP continues automatically.
+4. Close ShutUp10++ with the X. If it offers its Premium edition, click *No, thanks*. If it says that a restart is needed, do **not** click *Restart Windows*: UDP restarts once, at the end. UDP continues automatically.
 
 **Do I need to save?** No. Each switch is applied as soon as you click it; there is no Save button.
 

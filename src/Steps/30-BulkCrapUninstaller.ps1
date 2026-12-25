@@ -80,20 +80,41 @@ A list of every desktop program on this PC. The first time, BCU asks a few setup
 2. Click "Uninstall" in the toolbar, check the list and confirm.
 3. Some programs open their own uninstaller: answer its questions (usually Yes, Remove or Next).
 4. When BCU offers to look for leftovers, accept. Remove only the items rated "Very good", check "Good" ones yourself, and leave "Questionable" and "Bad" ones alone. Then click "Delete selected".
-5. Close BCU with the X when you are done.
+5. If a program asks to restart the PC, choose No or Later: UDP restarts once, at the end.
+6. Close BCU with the X when you are done.
 
 ## Do NOT uninstall
 - GPU, chipset, audio or network drivers
 - Microsoft Visual C++ Redistributables, .NET and DirectX runtimes
 - Microsoft Edge WebView2 Runtime (many apps need it)
 - Microsoft Edge itself (UDP removes it in a later step and keeps WebView2)
+- Microsoft 365 or Office, if you use Word, Excel, Outlook or OneNote
 - Game anti-cheat services (Easy Anti-Cheat, BattlEye, Riot Vanguard, ...), or games stop launching
 
 ## Do I need to save?
-No. Each uninstall happens right away and cannot be undone by UDP. The restore point created at the start is your safety net.
+No. Each uninstall happens right away. UDP notes what you uninstall: if you miss a program later, start UDP again and click "Put apps back" on the first page. It comes back like new, without its old settings.
 
 > Keep "Show system components" and "Show protected items" switched off in the filters on the left (they are off by default). You do not need BCU's startup manager: Autoruns comes later.
 '@
+}
+
+# The release to use, with the SHA256 GitHub publishes for it. The pinned one (tools.json) needs no
+# question to GitHub's API; it is also the fallback when a newer one cannot be verified.
+function Get-UdpBcuRelease {
+    param($Tool)
+    $known = $Tool.githubRelease.knownGood
+    $release = [pscustomobject]@{ Tag = $known.tag; Name = $known.asset; Sha256 = $known.sha256 }
+    try {
+        if ((Get-UdpGitHubLatestTag -Repo $Tool.githubRelease.repo) -eq $known.tag) { return $release }
+        $latest = Get-UdpGitHubLatestRelease -Repo $Tool.githubRelease.repo
+        $asset = Get-UdpGitHubAsset -Release $latest -Pattern $Tool.githubRelease.assetPattern
+        $digest = Get-UdpGitHubAssetSha256 -Asset $asset
+        if ($digest) { return [pscustomobject]@{ Tag = $latest.tag_name; Name = $asset.name; Sha256 = $digest } }
+        Write-UdpLog "GitHub publishes no SHA256 for $($asset.name); using BCU $($known.tag) instead." -Level Warning
+    }
+    catch [System.OperationCanceledException] { throw }
+    catch { Write-UdpLog "$($_.Exception.Message) Using BCU $($known.tag) instead." -Level Warning }
+    return $release
 }
 
 function Get-UdpBcuPortable {
@@ -103,36 +124,31 @@ function Get-UdpBcuPortable {
     $prepared = Get-UdpPreparedTool -Context $Context -Id 'bcu'
     if ($prepared) { return $prepared }
 
-    $release = Get-UdpGitHubLatestRelease -Repo $Tool.githubRelease.repo
-    $asset = Get-UdpGitHubAsset -Release $release -Pattern $Tool.githubRelease.assetPattern
-    $expected = Get-UdpGitHubAssetSha256 -Asset $asset
-    if (-not $expected) { throw "GitHub publishes no SHA256 digest for $($asset.name); the portable build cannot be verified." }
-
+    $release = Get-UdpBcuRelease -Tool $Tool
     $folder = New-UdpWorkFolder -Context $Context -Name 'bcu'
-    $archive = Join-Path $folder $asset.name
-    Invoke-UdpDownload -Uri $asset.browser_download_url -OutFile $archive | Out-Null
-    if (-not (Test-UdpFileHash -Path $archive -ExpectedSha256 $expected)) {
-        throw (New-Object System.Security.SecurityException('The BCU archive does not match the SHA256 digest published by GitHub; skipped for safety.'))
-    }
+    $archive = Join-Path $folder $release.Name
+    Get-UdpCheckedFile -Uri (Get-UdpGitHubFileUrl -Repo $Tool.githubRelease.repo -Tag $release.Tag -Name $release.Name) -OutFile $archive -Label $Tool.name -Sha256 $release.Sha256 | Out-Null
 
     $extracted = Join-Path $folder 'extracted'
     New-Item -ItemType Directory -Path $extracted -Force | Out-Null
     $tar = Join-Path $env:SystemRoot 'System32\tar.exe'
-    $code = Invoke-UdpProcess -FilePath $tar -ArgumentList @('-xf', $archive, '-C', $extracted) -Label 'tar'
-    if ($code -ne 0) { throw "Extracting $($asset.name) failed (tar exit code $code)." }
+    # Relative names: tar.exe cannot open a full path with letters outside the PC's own code page (a
+    # Cyrillic or Japanese user name on a Western Windows, for example).
+    $code = Invoke-UdpProcess -FilePath $tar -WorkingDirectory $folder -ArgumentList @('-xf', $release.Name, '-C', 'extracted') -Label 'tar'
+    if ($code -ne 0) { throw "Extracting $($release.Name) failed (tar exit code $code)." }
 
     # The archive has one build per architecture plus a launcher at the top; start the matching build directly.
     $archFolder = 'win-x64'
     if ($Context.System.Architecture -eq 'arm64') { $archFolder = 'win-arm64' }
     foreach ($candidate in @((Join-Path $extracted "$archFolder\$($Tool.exeName)"), (Join-Path $extracted $Tool.exeName))) {
         if (Test-Path -LiteralPath $candidate) {
-            Write-UdpLog "Using BCU $($release.tag_name) (portable)" -Level Info
+            Write-UdpLog "Using BCU $($release.Tag) (portable)" -Level Info
             return $candidate
         }
     }
     $found = Get-ChildItem -LiteralPath $extracted -Recurse -File -Filter $Tool.exeName | Select-Object -First 1
     if ($found) { return $found.FullName }
-    throw "$($Tool.exeName) was not found in $($asset.name)."
+    throw "$($Tool.exeName) was not found in $($release.Name)."
 }
 
 function Get-UdpBcuInstalled {
@@ -142,6 +158,14 @@ function Get-UdpBcuInstalled {
     $install = Install-UdpWingetPackage -Context $Context -Id $Tool.winget
     if (-not $install.Success) { throw "winget could not install BCU (exit code $($install.ExitCode))." }
     if ($Context.DryRun) { return $null }
+    if ($RemoveAtEnd -and -not $wasInstalled) {
+        # Not one of your programs: it comes and goes with this run.
+        if ($null -ne $Context.OwnTools) { [void]$Context.OwnTools.Add($Tool.uninstallDisplayName) }
+        Register-UdpCleanup -Description 'Uninstall Bulk Crap Uninstaller (installed for this run only)' -Data @{ Id = $Tool.winget } -Action {
+            param($Context, $Data)
+            Uninstall-UdpWingetPackage -Context $Context -Id $Data.Id | Out-Null
+        }
+    }
 
     $location = Get-UdpInstallLocation -DisplayNamePattern $Tool.uninstallDisplayName
     $candidates = @()
@@ -150,15 +174,7 @@ function Get-UdpBcuInstalled {
     $candidates += (Join-Path ${env:ProgramFiles(x86)} "BCUninstaller\$($Tool.exeName)")
 
     foreach ($candidate in $candidates) {
-        if ($candidate -and (Test-Path -LiteralPath $candidate)) {
-            if ($RemoveAtEnd -and -not $wasInstalled) {
-                Register-UdpCleanup -Description 'Uninstall Bulk Crap Uninstaller (installed for this run only)' -Data @{ Id = $Tool.winget } -Action {
-                    param($Context, $Data)
-                    Uninstall-UdpWingetPackage -Context $Context -Id $Data.Id | Out-Null
-                }
-            }
-            return $candidate
-        }
+        if ($candidate -and (Test-Path -LiteralPath $candidate)) { return $candidate }
     }
     throw 'BCU was installed but BCUninstaller.exe was not found.'
 }
@@ -213,6 +229,6 @@ function Invoke-UdpBcu {
         catch { Write-UdpLog "Could not set BCU's language in $settingsPath ($($_.Exception.Message)); it opens in the Windows language." -Level Warning }
     }
 
-    Invoke-UdpInteractiveProcess -FilePath $exe -WorkingDirectory (Split-Path -Parent $exe) -WaitForProcessName $tool.processName | Out-Null
-    return New-UdpStepResult -Status Success -Message 'BCU was opened and closed.'
+    $run = Invoke-UdpInteractiveProcess -FilePath $exe -Label 'Bulk Crap Uninstaller' -WorkingDirectory (Split-Path -Parent $exe) -WaitForProcessName $tool.processName
+    return New-UdpToolResult -Run $run -Name 'BCU'
 }

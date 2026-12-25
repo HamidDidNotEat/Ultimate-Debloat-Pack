@@ -11,6 +11,10 @@
                        Text="Dry run: nothing will be changed. Tools are downloaded and verified, and every action is written to the log."/>
         </Border>
 
+        <Border x:Name="WaitingBox" Style="{StaticResource WarningBox}" Visibility="Collapsed">
+            <TextBlock x:Name="WaitingText" Style="{StaticResource Body}" Margin="0"/>
+        </Border>
+
         <StackPanel x:Name="SummaryPanel"/>
 
         <CheckBox x:Name="ReportCheck" IsChecked="True" Margin="0,4,0,10">
