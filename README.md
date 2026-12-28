@@ -296,7 +296,7 @@ Planned for the next `v0.1.x` releases:
 - [x] Timings in the log, so a slow step can be pinned down (v0.1.17)
 - [x] UDP shows itself at once, at the start and after the restart, and comes back in front when it needs you (v0.1.18)
 - [x] The next tools are prepared in the background while you work in the current one (v0.1.19)
-- [ ] Put apps back, restoring the PC from UDP, instructions that stay on screen, downloads that survive a bad connection, and continuing a run after a restart (v0.1.20, written, being tested)
+- [x] Put apps back, restoring the PC from UDP, instructions that stay on screen, downloads that survive a bad connection, and continuing a run after a restart (v0.1.20)
 
 See the [CHANGELOG](CHANGELOG.md) for what each release changed.
 

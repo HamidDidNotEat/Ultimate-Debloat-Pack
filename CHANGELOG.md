@@ -4,6 +4,10 @@ All notable changes to Ultimate Debloat Pack are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.1.20] - 2026-12-28
+
+The biggest update so far. You can go back: *Restore this PC* undoes everything, *Put apps back* returns single apps. The instructions stay on screen while you work, every step says what it is doing, and many of the failures that seemed random are fixed.
+
 ### Added
 
 - **Restore this PC.** A button on the first page goes back to the restore point from before UDP's changes: choose the moment, confirm, and Windows restarts and puts itself back. The window also says what comes back, what does not, and how to undo only a part. After the restore, UDP tells you whether it worked.
@@ -251,7 +255,8 @@ Found during the first virtual machine test, planned for the next releases:
 - Edge removal can report "Failed" although Edge was removed: the result is checked before Edge's own uninstaller has finished.
 - Edge shortcuts (desktop, Start menu) stay behind after Edge removal and open an empty window.
 
-[Unreleased]: https://github.com/HamidDidNotEat/Ultimate-Debloat-Pack/compare/v0.1.19...HEAD
+[Unreleased]: https://github.com/HamidDidNotEat/Ultimate-Debloat-Pack/compare/v0.1.20...HEAD
+[0.1.20]: https://github.com/HamidDidNotEat/Ultimate-Debloat-Pack/compare/v0.1.19...v0.1.20
 [0.1.19]: https://github.com/HamidDidNotEat/Ultimate-Debloat-Pack/compare/v0.1.18...v0.1.19
 [0.1.18]: https://github.com/HamidDidNotEat/Ultimate-Debloat-Pack/compare/v0.1.17...v0.1.18
 [0.1.17]: https://github.com/HamidDidNotEat/Ultimate-Debloat-Pack/compare/v0.1.16...v0.1.17

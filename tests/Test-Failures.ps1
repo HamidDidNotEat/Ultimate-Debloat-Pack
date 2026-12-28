@@ -1270,6 +1270,8 @@ try {
             $context.Sync.RestorePoints = @($windows, $new, $old)
             Update-UdpRestoreCard
             $there = $text.Text
+            # No run yet: not the one an earlier test has saved either.
+            Remove-Item -LiteralPath (Get-UdpStatePath) -Force -ErrorAction SilentlyContinue
             $context.Sync.RestorePoints = @()
             Update-UdpRestoreCard
             $noRun = $text.Visibility
