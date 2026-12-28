@@ -92,6 +92,12 @@ function Test-UdpReportPending {
     return [bool]($LastRun.selection -and -not $LastRun.finished -and $LastRun.selection.Report -and @(Get-UdpRemainingSteps -LastRun $LastRun).Count -eq 0)
 }
 
+# True when this run created a restore point. Only then can Windows have deleted it.
+function Test-UdpRestorePointMade {
+    param($LastRun)
+    return (@($LastRun.results | Where-Object { $_.id -eq 'restorepoint' -and $_.status -eq 'Success' }).Count -gt 0)
+}
+
 # Notes in the record that the report is done or was closed early, so nothing waits for it any more.
 function Set-UdpReportDone {
     param($After, [string]$File)

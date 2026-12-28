@@ -68,6 +68,7 @@ function Get-UdpPortableFromDirect {
             $exe = $file
             if ($Tool.direct.archive -eq 'zip') {
                 $extracted = Join-Path $folder 'extracted'
+                Set-UdpStepText "Unpacking $($Tool.name)"
                 Expand-Archive -LiteralPath $file -DestinationPath $extracted -Force -ErrorAction Stop
                 $exe = Get-ChildItem -LiteralPath $extracted -Recurse -File -Filter $ExeName | Select-Object -First 1 -ExpandProperty FullName
                 if (-not $exe) { throw "$ExeName was not found in $($Tool.direct.fileName)." }
@@ -85,16 +86,16 @@ function Get-UdpPortableFromDirect {
 function Get-UdpPortableFromWinget {
     param([hashtable]$Context, $Tool, [string]$ExeName)
 
-    $wasInstalled = Test-UdpWingetPackageInstalled -Id $Tool.winget
+    $before = Get-UdpWingetPackageState -Id $Tool.winget
     if ($Context.DryRun) {
         Write-UdpLog "[dry run] would install $($Tool.winget) with winget and use it once" -Level DryRun
         return $null
     }
 
-    $install = Install-UdpWingetPackage -Context $Context -Id $Tool.winget
+    $install = Install-UdpWingetPackage -Context $Context -Id $Tool.winget -Label $Tool.name
     if (-not $install.Success) { throw "winget install failed (exit code $($install.ExitCode))." }
-    if (-not $wasInstalled) {
-        # Not one of your programs: it comes and goes with this run.
+    if ($before -eq 'Missing') {
+        # Surely not one of your programs: it comes and goes with this run.
         if ($null -ne $Context.OwnTools) { [void]$Context.OwnTools.Add("*\$($Tool.winget)_*") }
         Register-UdpCleanup -Description "Uninstall $($Tool.name) (installed by winget for this run only)" -Data @{ Id = $Tool.winget } -Action {
             param($Context, $Data)

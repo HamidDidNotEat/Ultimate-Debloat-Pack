@@ -103,6 +103,7 @@
       "name": "Alternative browser",
       "description": "Installs Firefox, Chrome or Brave and can add privacy extensions through browser policies.",
       "defaultAppsUri": "ms-settings:defaultapps",
+      "defaultAppsNotes": "On Windows 11 with the updates of April 2023, ?registeredAppMachine= or ?registeredAppUser= and the browser's name under SOFTWARE\\RegisteredApplications opens the browser's own page: https://learn.microsoft.com/windows/apps/develop/launch/launch-default-apps-settings. settingsName is what Settings calls a browser that has not registered itself.",
       "taskbarLayout": {
         "policyKey": "HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\Explorer",
         "fileName": "TaskbarLayout.xml",
@@ -124,6 +125,7 @@
       "browsers": {
         "firefox": {
           "name": "Mozilla Firefox",
+          "settingsName": "Firefox",
           "homepage": "https://www.mozilla.org/firefox/",
           "license": "MPL-2.0",
           "winget": "Mozilla.Firefox",
@@ -151,6 +153,7 @@
         },
         "chrome": {
           "name": "Google Chrome",
+          "settingsName": "Google Chrome",
           "homepage": "https://www.google.com/chrome/",
           "license": "Proprietary (Google Chrome Terms of Service)",
           "winget": "Google.Chrome",
@@ -185,6 +188,7 @@
         },
         "brave": {
           "name": "Brave",
+          "settingsName": "Brave",
           "homepage": "https://brave.com/",
           "license": "MPL-2.0",
           "winget": "Brave.Brave",

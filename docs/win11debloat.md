@@ -44,6 +44,8 @@ UDP opens Win11Debloat's own window and waits until you close it. You see every 
 5. Click **Apply Changes** and wait until Win11Debloat shows *Changes Applied*.
 6. Close Win11Debloat's window. UDP then continues with the next step.
 
+These instructions stay on screen next to Win11Debloat. When you close it, UDP reads what Win11Debloat wrote into its log and looks itself whether the apps are gone. It names what did not work, also when Win11Debloat reports success.
+
 How UDP starts it: `powershell.exe -WindowStyle Minimized -File Win11Debloat.ps1 -Language en-US -LogPath <log folder>`. Win11Debloat opens its window when it gets no option other than its *control* parameters (`-Language`, `-LogPath`, `-WhatIf`, `-Silent` and a few others), and exits when the window is closed. Only on a PC without winget, UDP adds `-Silent`: otherwise Win11Debloat waits for a key press in its minimized console and its window never opens. That also turns off its warnings before it removes the Microsoft Store or Windows Terminal. Its console starts minimized, as Win11Debloat's own launcher does: it shows details while Win11Debloat works and closes with it.
 
 ## Language

@@ -43,6 +43,7 @@ function Get-UdpWin11DebloatRelease {
     Get-UdpCheckedFile -Uri (Get-UdpGitHubFileUrl -Repo $repo -Tag $tag -Name $zipName) -OutFile $zipPath -Label 'Win11Debloat' -Sha256 $expected | Out-Null
 
     $extracted = Join-Path $folder 'extracted'
+    Set-UdpStepText 'Unpacking Win11Debloat'
     Expand-Archive -LiteralPath $zipPath -DestinationPath $extracted -Force
     $script = Get-ChildItem -LiteralPath $extracted -Recurse -File -Filter $tool.entryScript | Select-Object -First 1
     if (-not $script) { throw "$($tool.entryScript) was not found in the release archive." }
@@ -255,8 +256,9 @@ function Get-UdpWin11DebloatOutcome {
             # Win11Debloat gives winget 10 seconds to say that the app is gone and counts no answer, or
             # no winget, as a failure. Ask again without a rush before calling it one.
             if ($failed -eq 0) { continue }
-            if (-not (Get-UdpWingetPath)) { $outcome.Unknown += $name }
-            elseif (Test-UdpWingetPackageInstalled -Id $id) { $outcome.Left += $name }
+            $state = Get-UdpWingetPackageState -Id $id
+            if ($state -eq 'Unknown') { $outcome.Unknown += $name }
+            elseif ($state -eq 'Installed') { $outcome.Left += $name }
         }
         elseif (@($installed -like "*$id*").Count -gt 0) { $outcome.Left += $name }
     }
@@ -285,6 +287,55 @@ function New-UdpWin11DebloatResult {
     return New-UdpStepResult -Status Success -Message "$text$later Its own log is in $LogFolder."
 }
 
+# The lines Win11Debloat added to its own log since it was opened. It writes every run into the same
+# file, so $From says how long the file was before.
+function Read-UdpWin11DebloatLog {
+    param([Parameter(Mandatory)][string]$Path, [long]$From)
+    if (-not (Test-Path -LiteralPath $Path)) { return @() }
+    $stream = [System.IO.File]::Open($Path, 'Open', 'Read', 'ReadWrite')
+    try {
+        if ($stream.Length -lt $From) { $From = 0 }
+        [void]$stream.Seek($From, 'Begin')
+        $text = (New-Object System.IO.StreamReader($stream, [System.Text.Encoding]::UTF8)).ReadToEnd()
+    }
+    finally { $stream.Dispose() }
+    return @($text -split "`r?`n")
+}
+
+# The result of a run in Win11Debloat's own window. You see there how it went, but not whether the apps
+# are really gone, so UDP reads what it did and looks itself.
+function New-UdpWin11DebloatWindowResult {
+    param([hashtable]$Context, [object[]]$Catalog, [string]$Tag, [string[]]$Lines, [string]$LogFolder)
+
+    $own = " Its own log is in $LogFolder."
+    # Every change starts with "> ". The backup and the restore point change nothing.
+    $changes = @($Lines | Where-Object { $_ -match '^> ' -and $_ -notmatch '^> (Creating|Restarting|Attempting)' })
+    if ($changes.Count -eq 0) { return New-UdpStepResult -Status Skipped -Message "You closed Win11Debloat without applying anything, so it changed nothing.$own" }
+
+    $names = @($Lines | Where-Object { $_ -match '^Removing \S+$' })
+    $outcome = Get-UdpWin11DebloatOutcome -Context $Context -Catalog $Catalog -Lines $Lines -AppIds @()
+    # Removed for one user only, the apps are still there for the others: that is no failure.
+    if (@($Lines | Where-Object { $_ -match '^> Removing selected apps for ' -and $_ -notmatch 'for all users' }).Count -gt 0) { $outcome.Left = @() }
+
+    $settings = @($changes | Where-Object { $_ -notmatch '^> Removing ' }).Count
+    $done = @()
+    if ($settings -gt 0) { $done += "$settings setting(s)" }
+    if ($names.Count -gt 0) { $done += 'the apps you chose' }
+    $problems = @()
+    if (@($Lines | Where-Object { $_ -match 'execution was cancelled by the user' }).Count -gt 0) { $problems += 'you stopped it before it was finished' }
+    if ($outcome.Left.Count -gt 0) { $problems += "$($outcome.Left.Count) app(s) are still there ($($outcome.Left -join ', '))" }
+    if ($outcome.Settings -gt 0) { $problems += "$($outcome.Settings) setting(s) could not be applied" }
+    $stopped = @($Lines | Where-Object { $_ -match '^Error: .' })[0]
+    if ($stopped) { $problems += "it ended with an error ($($stopped.Substring(7).Trim().TrimEnd('.')))" }
+
+    $later = ''
+    if ($outcome.Later.Count -gt 0) { $later = " $($outcome.Later -join ', ') goes at your next sign-in." }
+    if ($problems.Count -gt 0) { return New-UdpStepResult -Status Partial -Message "Win11Debloat $Tag was at work, but $($problems -join ' and ').$later$own" }
+    $checked = ''
+    if ($names.Count -gt 0) { $checked = ' UDP checked: these apps are gone.' }
+    return New-UdpStepResult -Status Success -Message "Win11Debloat $Tag took care of $($done -join ' and ').$checked$later$own"
+}
+
 function Invoke-UdpWin11Debloat {
     param([hashtable]$Context, [hashtable]$Options)
 
@@ -307,6 +358,7 @@ function Invoke-UdpWin11Debloat {
     if ($Options.Mode -ne 'Window') {
         Start-UdpActivity
         Set-UdpActivity -Text 'Looking for the apps Win11Debloat recommends removing'
+        Set-UdpStepText 'Looking for the apps Win11Debloat recommends removing'
         try {
             $catalog = @(Get-UdpWin11DebloatCatalog -Context $Context -Release $release)
             $found = @()
@@ -355,6 +407,10 @@ function Invoke-UdpWin11Debloat {
             (New-UdpButton 'skip' 'Skip this step'))
         if ($answer -ne 'launch') { return New-UdpStepResult -Status Skipped -Message 'Skipped by you.' }
 
+        $log = Join-Path $logFolder 'Win11Debloat.log'
+        $logLength = 0
+        if (Test-Path -LiteralPath $log) { $logLength = (Get-Item -LiteralPath $log).Length }
+
         # Win11Debloat's window belongs to this PowerShell process. Its console starts minimized,
         # as Win11Debloat's own launcher does, so its "see console for details" messages still work.
         $run = Invoke-UdpInteractiveProcess -FilePath $powershell -Label 'Win11Debloat' -WorkingDirectory $release.Root -ArgumentList (
@@ -364,10 +420,28 @@ function Invoke-UdpWin11Debloat {
         if ($run.ExitCode -ne 0) {
             return New-UdpStepResult -Status Failed -Message "Win11Debloat's window closed with exit code $($run.ExitCode). Its own log is in $logFolder."
         }
-        return New-UdpToolResult -Run $run -Name "Win11Debloat $($release.Tag)" -Note " What you applied is in its own log, in $logFolder."
+        $result = New-UdpToolResult -Run $run -Name "Win11Debloat $($release.Tag)" -Note " What you applied is in its own log, in $logFolder."
+        if ($result.Status -ne 'Success') { return $result }
+
+        Start-UdpActivity
+        Set-UdpActivity -Text 'Checking what Win11Debloat did'
+        Set-UdpStepText 'Checking what Win11Debloat did'
+        try {
+            $catalog = @(Get-UdpWin11DebloatCatalog -Context $Context -Release $release)
+            $lines = @(Read-UdpWin11DebloatLog -Path $log -From $logLength)
+            # Without a word in its log there is nothing to check.
+            if (@($lines | Where-Object { $_ }).Count -gt 0) { $result = New-UdpWin11DebloatWindowResult -Context $Context -Catalog $catalog -Tag $release.Tag -Lines $lines -LogFolder $logFolder }
+        }
+        catch { Write-UdpLog "UDP could not check what Win11Debloat did: $($_.Exception.Message)" -Level Warning }
+        finally { Stop-UdpActivity }
+        return $result
     }
 
     $lines = New-Object System.Collections.ArrayList
+    $doing = 'Changing settings'
+    if ($appCount -gt 0 -or $settings.RemoveDefaultApps) { $doing = 'Removing apps and changing settings' }
+    if ($Context.DryRun) { $doing = 'Asking Win11Debloat what it would change' }
+    Set-UdpStepText $doing
     $exitCode = Invoke-UdpProcess -FilePath $powershell -Label 'Win11Debloat' -Lines $lines -WorkingDirectory $release.Root -ArgumentList (
         @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $release.Script) + $arguments)
 
@@ -380,6 +454,7 @@ function Invoke-UdpWin11Debloat {
     if ($Context.DryRun) {
         return New-UdpStepResult -Status Success -Message "Win11Debloat $($release.Tag) ran in preview mode (-WhatIf); nothing was changed."
     }
+    Set-UdpStepText 'Checking what Win11Debloat did'
     try { $outcome = Get-UdpWin11DebloatOutcome -Context $Context -Catalog $catalog -Lines $lines -AppIds $appIds }
     catch {
         Write-UdpLog "UDP could not check which apps are left: $($_.Exception.Message)" -Level Warning

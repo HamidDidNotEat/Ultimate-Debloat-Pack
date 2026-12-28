@@ -23,16 +23,23 @@ ShutUp10++ shows Windows privacy, telemetry and app-permission settings as a lis
 3. If ShutUp10++ offers to create a restore point, you can decline: UDP already made one.
 4. Close ShutUp10++ with the X. If it offers its Premium edition, click *No, thanks*. If it says that a restart is needed, do **not** click *Restart Windows*: UDP restarts once, at the end. UDP continues automatically.
 
+These steps stay on screen next to ShutUp10++ while you use it:
+
+![The instructions next to the tool](images/instructions.png)
+
 **Do I need to save?** No. Each switch is applied as soon as you click it; there is no Save button.
 
 **Silent (with your own settings).** UDP runs `OOSU10.exe <your file>.cfg /quiet`, the syntax that ShutUp10++ writes into the header of the files it exports.
 
-O&O does not publish the settings file format or the list of setting IDs. So UDP **does not ship a settings file** and invents nothing. To enable silent mode:
-1. Run UDP once with ShutUp10++ in GUI mode, or run `OOSU10.exe` yourself.
-2. Set everything up the way you like.
-3. Use *File > Export settings* and save the file as `config\ooshutup10.cfg` in the UDP folder.
+1. Run UDP once with ShutUp10++ in GUI mode, or run `OOSU10.exe` yourself, and set everything up the way you like.
+2. Use *File > Export settings* and save the file, in your documents for example.
+3. Next time, tick **Apply my exported settings silently** on UDP's ShutUp10++ page and click **Choose file...**.
 
-The "Silent" option on the ShutUp10++ page then becomes available. If you start UDP with the one-liner, the file must be in your own fork of the repository, because the one-liner downloads the release from GitHub.
+UDP checks that it is a settings file of ShutUp10++ and says how many settings are in it. It keeps a copy in `%ProgramData%\UDP`, so the file is still there next time, also when you start UDP with the short command. *Remove this file* deletes that copy. If you did not choose a file, UDP also uses `config\ooshutup10.cfg` in its own folder, for people who keep their own copy of UDP.
+
+You cannot drag the file onto UDP: Windows blocks that for programs that run as administrator, and UDP does not weaken that protection.
+
+O&O does not publish the settings file format or the list of setting IDs, so UDP **does not ship a settings file** and invents nothing.
 
 ## Language
 

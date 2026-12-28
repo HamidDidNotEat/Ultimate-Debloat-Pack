@@ -160,6 +160,7 @@ function Invoke-UdpDownload {
     $failures = 0
     $tries = 0
     Start-UdpActivity
+    Set-UdpStepText "Downloading $Label"
     try {
         while (-not $complete) {
             $tries++

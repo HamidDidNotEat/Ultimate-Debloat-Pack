@@ -45,6 +45,18 @@ function New-UdpSync {
             # How many apps this run uninstalled, and whether UDP is still looking at what is installed.
             Uninstalled     = 0
             LookingAtApps   = $false
+            # The instructions that stay on screen while you work in a tool, and the part of the screen
+            # their window takes, so the tool can be moved out from under it (src\UI\GuideWindow.ps1).
+            Guide           = $null
+            GuideArea       = $null
+            # Windows deleted the restore point before the run was over.
+            RestoreLost     = $false
+            # Set by the first look at the PC: the restore points it has ($null when Windows does not
+            # say) and, after a restore, whether that worked (RestorePoint.ps1).
+            RestorePoints   = $null
+            RestoreOutcome  = $null
+            # Also from that look: Windows is installing updates, or one waits for a restart.
+            WindowsUpdate   = ''
         })
 }
 
@@ -52,6 +64,10 @@ function New-UdpSync {
 # the runner until the user answers. Returns the Id of the clicked button (or a file path).
 # $Choices: objects with Name, Description and Checked, shown as tick boxes below the text. What the
 # user ticks is written to their Checked.
+# $Beside: you do what the text says in another window (Windows' settings, a website). The text then
+# stays next to that window instead of inside UDP's own.
+# $Until: looked at about once a second. As soon as it says yes, nobody has to click any more: the
+# question closes and the answer is 'done'.
 function Request-UdpDecision {
     param(
         [Parameter(Mandatory)][hashtable]$Context,
@@ -60,7 +76,9 @@ function Request-UdpDecision {
         [Parameter(Mandatory)][string]$Body,
         [object[]]$Buttons,
         [object[]]$Choices,
-        [string]$FileFilter
+        [string]$FileFilter,
+        [switch]$Beside,
+        [scriptblock]$Until
     )
 
     $sync = $Context.Sync
@@ -74,6 +92,9 @@ function Request-UdpDecision {
     if ($sync.Aborted) { return 'abort' }
 
     Write-UdpLog "Waiting for you: $Title" -Level Info
+    $doing = ''
+    if ($Context.CurrentStepId) { $doing = $sync.StepStates[$Context.CurrentStepId].Message }
+    Set-UdpStepText "Waiting for you: $Title" -Waiting
     # Only an answer to this question counts, never a second click on the previous one.
     [void]$sync.ResponseEvent.Reset()
     $sync.Response = $null
@@ -85,23 +106,39 @@ function Request-UdpDecision {
         Buttons    = @($Buttons)
         Choices    = @($Choices | Where-Object { $_ })
         FileFilter = $FileFilter
+        Beside     = [bool]$Beside
     }
-    [void]$sync.ResponseEvent.WaitOne()
-    $answer = [string]$sync.Response
+    $done = $false
+    $moved = $false
+    $watch = [System.Diagnostics.Stopwatch]::StartNew()
+    while (-not $sync.ResponseEvent.WaitOne(1000)) {
+        # The window that has just been opened for this may lie under the instructions.
+        if ($Beside -and -not $moved -and $watch.Elapsed.TotalSeconds -lt 30) { $moved = Move-UdpFrontWindowBeside -Area $sync.GuideArea }
+        if (-not $Until) { continue }
+        try { $done = [bool](& $Until) } catch { $Until = $null }
+        if ($done) { break }
+    }
+    $answer = 'done'
+    if (-not $done) { $answer = [string]$sync.Response }
+    # The guide of a tool stays on screen until the tool is closed (Process.ps1).
+    if ($Kind -eq 'Briefing' -and $answer -eq 'launch') { $sync.Guide = [pscustomobject]@{ Id = $sync.Request.Id; Title = $Title; Body = $Body } }
     $sync.Request = $null
+    if ($doing) { Set-UdpStepText $doing }
     Write-UdpLog "Answer: $answer" -Level Detail
     return $answer
 }
 
+# How a step ended and why, or what it is doing while it runs (Set-UdpStepText).
 function Set-UdpStepState {
     param(
         [Parameter(Mandatory)][hashtable]$Context,
         [Parameter(Mandatory)][string]$Id,
         [Parameter(Mandatory)][string]$Status,
-        [string]$Message = ''
+        [string]$Message = '',
+        [switch]$Waiting
     )
     if ($Context.Sync) {
-        $Context.Sync.StepStates[$Id] = [pscustomobject]@{ Status = $Status; Message = $Message }
+        $Context.Sync.StepStates[$Id] = [pscustomobject]@{ Status = $Status; Message = $Message; Waiting = [bool]$Waiting; Since = (Get-Date) }
     }
 }
 
@@ -178,9 +215,9 @@ function Invoke-UdpStep {
     param([Parameter(Mandatory)][hashtable]$Context, [Parameter(Mandatory)]$Step, [hashtable]$Options)
 
     $sync = $Context.Sync
-    Set-UdpStepState -Context $Context -Id $Step.Id -Status 'Running'
     $sync.CurrentStep = $Step.Name
     $Context.CurrentStepId = $Step.Id
+    Set-UdpStepState -Context $Context -Id $Step.Id -Status 'Running' -Message 'Getting ready'
     Set-UdpRunRecordStep -Context $Context -Id $Step.Id -Status 'Running'
     Write-UdpLog "=== $($Step.Name) ===" -Level Step
     try {
@@ -193,7 +230,10 @@ function Invoke-UdpStep {
         $result = New-UdpStepResult -Status Failed -Message $_.Exception.Message
         Write-UdpLog ($_ | Out-String).Trim() -Level Error
     }
-    finally { $Context.CurrentStepId = $null }
+    finally {
+        $Context.CurrentStepId = $null
+        $sync.Guide = $null
+    }
 
     $level = @{ Success = 'Success'; Partial = 'Warning'; Skipped = 'Warning'; Failed = 'Error' }[$result.Status]
     Write-UdpLog "$($Step.Name): $($result.Status). $($result.Message)" -Level $level
@@ -272,7 +312,7 @@ function Invoke-UdpRun {
     Write-UdpLog '=== System Restore point ===' -Level Step
     do {
         $answer = ''
-        Set-UdpStepState -Context $Context -Id 'restorepoint' -Status 'Running'
+        Set-UdpStepState -Context $Context -Id 'restorepoint' -Status 'Running' -Message 'Creating a restore point, so you can go back later. This can take a minute.'
         $restore = New-UdpRestorePoint -Context $Context
         Set-UdpStepState -Context $Context -Id 'restorepoint' -Status $restore.Status -Message $restore.Message
         Write-UdpLog $restore.Message -Level $(if ($restore.Status -eq 'Failed') { 'Error' } else { 'Success' })
@@ -316,7 +356,10 @@ function Invoke-UdpRun {
             if ($answer -notin 'retry', 'continue') { $sync.Aborted = $true }
             if ($answer -ne 'retry') { break }
         }
-        if ($uninstaller) { $sync.Uninstalled += Save-UdpUninstalledApps -Context $Context -By $uninstaller }
+        if ($uninstaller) {
+            Set-UdpStepState -Context $Context -Id $step.Id -Status 'Running' -Message 'Checking what was uninstalled'
+            $sync.Uninstalled += Save-UdpUninstalledApps -Context $Context -By $uninstaller
+        }
 
         [void]$results.Add([pscustomobject]@{ Id = $step.Id; Name = $step.Name; Status = $result.Status; Message = $result.Message })
         Set-UdpStepState -Context $Context -Id $step.Id -Status $result.Status -Message $result.Message
@@ -342,6 +385,7 @@ function Invoke-UdpRun {
     Stop-UdpPreparation -Context $Context
     Invoke-UdpCleanup -Context $Context
     if ($uninstaller) { $sync.Uninstalled += Save-UdpUninstalledApps -Context $Context -By $uninstaller }
+    if (-not $Context.DryRun) { $sync.RestoreLost = -not (Test-UdpRestorePointKept -Context $Context) }
     $sync.CurrentStep = 'Done'
     $sync.Progress = 100
     Write-UdpLog "UDP run finished. Log file: $($Context.LogFile)" -Level Step
@@ -381,6 +425,7 @@ function Start-UdpRunner {
         }
         finally {
             try { Stop-UdpPreparation -Context $Context } catch { }
+            $Context.Sync.Guide = $null
             $Context.Sync.Finished = $true
         }
     }

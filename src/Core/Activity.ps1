@@ -27,6 +27,16 @@ function Stop-UdpActivity {
     elseif ($ctx.Sync) { $ctx.Sync.Activity = $null }
 }
 
+# The line under the name of the running step: what it is doing right now, in a few words. $Waiting: it
+# is your turn, so the line stands out (Update-UdpStepRow). The background thread that prepares the
+# tools of later steps says nothing here.
+function Set-UdpStepText {
+    param([Parameter(Mandatory)][string]$Text, [switch]$Waiting)
+    $ctx = $script:UdpLogContext
+    if (-not $ctx -or $ctx.PreparingEntry -or -not $ctx.CurrentStepId) { return }
+    Set-UdpStepState -Context $ctx -Id $ctx.CurrentStepId -Status 'Running' -Message $Text -Waiting:$Waiting
+}
+
 # True once the button of the current activity was clicked.
 function Test-UdpActivityClicked {
     $ctx = $script:UdpLogContext

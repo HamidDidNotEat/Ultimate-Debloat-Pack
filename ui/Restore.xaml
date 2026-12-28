@@ -1,0 +1,90 @@
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Ultimate Debloat Pack - restore this PC"
+        Width="720" Height="700" MinWidth="560" MinHeight="420"
+        WindowStartupLocation="CenterScreen"
+        Background="{StaticResource BackgroundBrush}"
+        FontFamily="Segoe UI">
+    <DockPanel Margin="24,20,24,16">
+        <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="0,0,0,12">
+            <Image x:Name="Logo" Width="44" Height="44" Margin="0,0,12,0" VerticalAlignment="Center"/>
+            <StackPanel VerticalAlignment="Center">
+                <TextBlock Text="Restore this PC" Style="{StaticResource PageTitle}" Margin="0"/>
+                <TextBlock Text="Puts Windows back to how it was at an earlier moment." Style="{StaticResource Muted}" Margin="0"/>
+            </StackPanel>
+        </StackPanel>
+
+        <Grid DockPanel.Dock="Bottom" Margin="0,12,0,0">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="Auto"/>
+            </Grid.ColumnDefinitions>
+            <TextBlock x:Name="StatusText" Style="{StaticResource Muted}" Margin="0,0,12,0" VerticalAlignment="Center"/>
+            <StackPanel Grid.Column="1" Orientation="Horizontal">
+                <Button x:Name="CloseButton" Content="Close" Style="{StaticResource SecondaryButton}"/>
+                <Button x:Name="RestoreButton" Content="Restore..." Style="{StaticResource PrimaryButton}" IsEnabled="False"/>
+            </StackPanel>
+        </Grid>
+
+        <ScrollViewer VerticalScrollBarVisibility="Auto">
+            <StackPanel Margin="0,0,6,0">
+                <Border x:Name="WaitBox" Style="{StaticResource InfoBox}" Margin="0,0,0,10">
+                    <StackPanel>
+                        <TextBlock x:Name="WaitText" Text="Asking Windows for its restore points..." Style="{StaticResource Body}"/>
+                        <ProgressBar IsIndeterminate="True" Height="4" Margin="0,2,0,2" Foreground="{StaticResource AccentBrush}"/>
+                    </StackPanel>
+                </Border>
+
+                <Border x:Name="WarningBox" Style="{StaticResource WarningBox}" Margin="0,0,0,10" Visibility="Collapsed">
+                    <StackPanel>
+                        <TextBlock x:Name="WarningText" Style="{StaticResource Body}" Margin="0"/>
+                        <Button x:Name="WindowsButton" Content="Open Windows' own System Restore" Style="{StaticResource SecondaryButton}"
+                                HorizontalAlignment="Left" Margin="0,8,0,2" Visibility="Collapsed"/>
+                    </StackPanel>
+                </Border>
+
+                <Border x:Name="PointCard" Style="{StaticResource Card}" Visibility="Collapsed">
+                    <StackPanel>
+                        <TextBlock Text="Go back to" Style="{StaticResource SectionTitle}" Margin="0,0,0,4"/>
+                        <StackPanel x:Name="PointList"/>
+                    </StackPanel>
+                </Border>
+
+                <Border x:Name="RecoveryCard" Style="{StaticResource WarningBox}" Margin="0,0,0,10" Visibility="Collapsed">
+                    <StackPanel>
+                        <TextBlock Text="This one needs Windows' recovery menu" Style="{StaticResource SectionTitle}" Margin="0,0,0,4"/>
+                        <TextBlock Style="{StaticResource Body}" Text="Windows has updated itself since that moment, or is doing it right now. Microsoft says to use the recovery menu then: started from inside Windows, such a restore can end in a blue screen."/>
+                        <TextBlock Style="{StaticResource Body}" FontWeight="SemiBold" Text="UDP cannot be open in that menu, so take a photo of these steps first:"/>
+                        <TextBlock Style="{StaticResource Body}" Margin="0,0,0,1" Text="1. Click the button at the bottom right. This PC restarts into a blue menu, in the language of Windows."/>
+                        <TextBlock Style="{StaticResource Body}" Margin="0,0,0,1" Text="2. If it asks for your keyboard first, choose it. Then: Troubleshoot > Advanced options > System Restore."/>
+                        <TextBlock Style="{StaticResource Body}" Margin="0,0,0,1" Text="3. If it asks for a recovery key, you find it at aka.ms/myrecoverykey, for example on your phone."/>
+                        <TextBlock x:Name="RecoveryPointText" Style="{StaticResource Body}"/>
+                        <TextBlock Style="{StaticResource Body}" Margin="0" Text="Changed your mind? Choose Continue in the blue menu. Windows then starts as usual, and nothing has changed."/>
+                    </StackPanel>
+                </Border>
+
+                <Border x:Name="WhatCard" Style="{StaticResource Card}" Visibility="Collapsed">
+                    <StackPanel>
+                        <TextBlock Text="What happens" Style="{StaticResource SectionTitle}" Margin="0,0,0,4"/>
+                        <TextBlock Style="{StaticResource Body}" Text="Windows restarts and puts itself back. This takes 10 to 30 minutes. Do not switch the PC off meanwhile, and keep a laptop plugged in."/>
+                        <TextBlock Style="{StaticResource Body}" Margin="0,0,0,1" Text="- Comes back: Windows' settings, drivers and uninstalled desktop programs."/>
+                        <TextBlock Style="{StaticResource Body}" Margin="0,0,0,1" Text="- Goes away: programs and updates installed after that moment, such as the browser UDP installed."/>
+                        <TextBlock Style="{StaticResource Body}" Margin="0,0,0,1" Text="- Stays as it is: your documents, pictures and other files of your own."/>
+                        <TextBlock Style="{StaticResource Body}" Margin="0" Text="- Apps from the Microsoft Store do not always come back. If one is missing afterwards, use &quot;Put apps back&quot; on UDP's first page."/>
+                    </StackPanel>
+                </Border>
+
+                <Border Style="{StaticResource Card}">
+                    <StackPanel>
+                        <TextBlock Text="Only undo a part?" Style="{StaticResource SectionTitle}" Margin="0,0,0,4"/>
+                        <TextBlock Style="{StaticResource Body}" Margin="0,0,0,1" Text="- One app is missing: &quot;Put apps back&quot; on UDP's first page."/>
+                        <TextBlock Style="{StaticResource Body}" Margin="0,0,0,1" Text="- Win11Debloat's settings: run its step again in its own window, open its menu and restore the backup it made."/>
+                        <TextBlock Style="{StaticResource Body}" Margin="0,0,0,1" Text="- ShutUp10++'s settings: run its step again and use &quot;Actions > Undo all changes&quot;."/>
+                        <TextBlock Style="{StaticResource Body}" Margin="0,0,0,1" Text="- Something no longer starts with Windows: run the Autoruns step again and tick it."/>
+                        <TextBlock Style="{StaticResource Body}" Margin="0" Text="- The browser's extensions and the taskbar: &quot;Revert browser policies&quot; at the bottom of UDP's first page."/>
+                    </StackPanel>
+                </Border>
+            </StackPanel>
+        </ScrollViewer>
+    </DockPanel>
+</Window>

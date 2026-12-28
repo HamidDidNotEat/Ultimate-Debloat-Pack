@@ -66,6 +66,7 @@ function Install-UdpBrowserDirect {
     $installer = Join-Path $folder $Browser.direct.fileName
     Get-UdpCheckedFile -Uri $Browser.direct.url -OutFile $installer -Label $Browser.name -Signer $Browser.integrity.expectedSigner | Out-Null
 
+    Set-UdpStepText "Installing $($Browser.name)"
     if ($installer -like '*.msi') {
         $msiexec = Join-Path $env:SystemRoot 'System32\msiexec.exe'
         $code = Invoke-UdpProcess -FilePath $msiexec -ArgumentList (@('/i', $installer) + @($Browser.direct.silentArguments)) -Label "$($Browser.name) installer"
@@ -526,15 +527,68 @@ function Set-UdpDefaultAssociations {
     return "Default apps: $($Browser.name) becomes the default for its $($associations.Associations.Count) link and file types at the next sign-in."
 }
 
-function Get-UdpDefaultBrowserBriefing {
-    param([string]$BrowserName)
-    return @"
-Windows does not let programs set the default browser for you (on purpose), so UDP opened Settings > Default apps.
+# Where you choose the default browser: the name Settings has for it ("Firefox", not "Mozilla
+# Firefox") and the address to open. Direct: it leads to the browser's own page.
+function Get-UdpDefaultAppsPage {
+    param([hashtable]$Context, $Browser)
 
-  1. In the search box at the top, type "$BrowserName" and select it.
-  2. Click "Set default" at the top of the page.
-  3. Close Settings, then click Continue here.
-"@
+    $page = @{ Name = [string]$Browser.settingsName; Uri = [string](Get-UdpToolConfig -Context $Context -Id 'browser').defaultAppsUri; Direct = $false }
+    $associations = Get-UdpBrowserAssociations -Browser $Browser
+    if ($associations) { $page.Name = [string]$associations.ApplicationName }
+
+    $build = [int]$Context.System.Build
+    $ubr = [int]$Context.System.UBR
+    if ($build -lt 22000 -or ($build -eq 22000 -and $ubr -lt 1817) -or ($build -eq 22621 -and $ubr -lt 1555)) { return $page }
+    foreach ($place in @(@('HKLM:', 'registeredAppMachine'), @('HKCU:', 'registeredAppUser'))) {
+        $list = Get-ItemProperty -Path "$($place[0])\SOFTWARE\RegisteredApplications" -ErrorAction SilentlyContinue
+        if (-not $list) { continue }
+        foreach ($entry in $list.PSObject.Properties) {
+            if ([string]$entry.Value -notlike "*\StartMenuInternet\$($Browser.startMenuInternet)\Capabilities") { continue }
+            $page.Uri += "?$($place[1])=$([Uri]::EscapeDataString($entry.Name))"
+            $page.Direct = $true
+            return $page
+        }
+    }
+    return $page
+}
+
+# True when web links open in this browser, $false when they open in another one, nothing when
+# Windows does not say.
+function Test-UdpBrowserIsDefault {
+    param($Browser)
+    $associations = Get-UdpBrowserAssociations -Browser $Browser
+    if (-not $associations) { return $null }
+    $own = @($associations.Associations | Where-Object { $_.Identifier -eq 'https' } | ForEach-Object { $_.ProgId })
+    $choice = 'HKCU:\SOFTWARE\Microsoft\Windows\Shell\Associations\UrlAssociations\https'
+    # Newer versions of Windows 11 keep the choice in the first place.
+    foreach ($key in "$choice\UserChoiceLatest\ProgId", "$choice\UserChoice") {
+        $current = [string](Get-ItemProperty -Path $key -Name 'ProgId' -ErrorAction SilentlyContinue).ProgId
+        if ($current -and $own.Count -gt 0) { return ($own -contains $current) }
+    }
+    return $null
+}
+
+function Get-UdpDefaultBrowserBriefing {
+    param([hashtable]$Page, [bool]$Windows11 = $true)
+    $name = $Page.Name
+    if (-not $Windows11) {
+        $steps = @("Under ""Web browser"", click the browser that is there now.", "Click ""$name"" in the list.")
+        $hint = "If $name is not in the list, close Settings and open it again."
+    }
+    elseif ($Page.Direct) {
+        $steps = @('Click the button "Set default" at the top of the page.')
+        $hint = "Do you see a list of all apps instead? Type ""$name"" in the search box at the top and click it."
+    }
+    else {
+        $steps = @("In the search box at the top, type ""$name"" and click it.", 'Click the button "Set default" at the top of the page.')
+        $hint = "If $name is not in the list, close Settings and open it again."
+    }
+    $steps += 'That is all: UDP notices it and goes on by itself. If it does not, click Continue.'
+    $number = 0
+    $lines = @('Windows does not let programs set the default browser for you (on purpose), so you do this in its Settings.')
+    foreach ($step in $steps) { $number++; $lines += "$number. $step" }
+    $lines += "> $hint The buttons in Settings are in the language of your Windows."
+    return ($lines -join "`r`n")
 }
 
 function Invoke-UdpBrowser {
@@ -572,6 +626,7 @@ function Invoke-UdpBrowser {
     }
 
     # 2. Extensions
+    Set-UdpStepText "Setting up $($browser.name)"
     $extensions = @(Get-UdpSelectedExtensions -Browser $browser -Options $Options)
     if ($extensions.Count -gt 0) {
         Set-UdpBrowserExtensionPolicy -Context $Context -BrowserId $Options.Browser -Browser $browser -Extensions $extensions
@@ -600,10 +655,27 @@ function Invoke-UdpBrowser {
         Write-UdpLog '[dry run] would open Settings > Default apps with instructions' -Level DryRun
     }
     else {
-        $tool = Get-UdpToolConfig -Context $Context -Id 'browser'
-        Start-Process $tool.defaultAppsUri
-        Request-UdpDecision -Context $Context -Kind 'Info' -Title "Make $($browser.name) your default browser" -Body (Get-UdpDefaultBrowserBriefing -BrowserName $browser.name) -Buttons @(
-            (New-UdpButton 'continue' 'Continue' -Primary)) | Out-Null
+        $page = Get-UdpDefaultAppsPage -Context $Context -Browser $browser
+        if (-not (Test-UdpBrowserIsDefault -Browser $browser)) {
+            $title = "Make $($page.Name) your default browser"
+            $steps = Get-UdpDefaultBrowserBriefing -Page $page -Windows11 ([bool]$Context.System.IsWindows11)
+            # First in UDP's own window, like the guide of every tool, so nobody has to look for them.
+            $answer = Request-UdpDecision -Context $Context -Kind 'Briefing' -Title $title -Body $steps -Buttons @(
+                (New-UdpButton 'open' 'Open Settings' -Primary),
+                (New-UdpButton 'skip' 'Not now'))
+            if ($answer -eq 'open') {
+                Write-UdpLog "Opening $($page.Uri)" -Level Detail
+                Start-Process $page.Uri
+                $answer = Request-UdpDecision -Context $Context -Kind 'Info' -Beside -Title $title -Body $steps -Until { Test-UdpBrowserIsDefault -Browser $browser } -Buttons @((New-UdpButton 'continue' 'Continue' -Primary))
+                # Settings is still in front.
+                if ($Context.Sync) { $Context.Sync.BringToFront = $true }
+            }
+        }
+        # UDP looks itself: the button is easy to miss.
+        switch (Test-UdpBrowserIsDefault -Browser $browser) {
+            $true { $notes += "$($page.Name) is your default browser." }
+            $false { $notes += "$($page.Name) is not your default browser yet: you can still change that in Settings > Apps > Default apps." }
+        }
     }
 
     if ($Context.DryRun) { return New-UdpStepResult -Status Success -Message "Dry run: nothing installed or changed for $($browser.name)." }

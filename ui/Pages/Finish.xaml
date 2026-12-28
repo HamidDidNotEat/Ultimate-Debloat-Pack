@@ -9,15 +9,9 @@
             <StackPanel x:Name="ResultsPanel"/>
         </Border>
 
-        <Border x:Name="UninstalledBox" Style="{StaticResource InfoBox}" Visibility="Collapsed">
-            <TextBlock x:Name="UninstalledText" Style="{StaticResource Body}" Margin="0"/>
+        <Border x:Name="RestoreLostBox" Style="{StaticResource WarningBox}" Visibility="Collapsed">
+            <TextBlock x:Name="RestoreLostText" Style="{StaticResource Body}" Margin="0"/>
         </Border>
-
-        <TextBlock Text="Log file" Style="{StaticResource SectionTitle}"/>
-        <TextBlock x:Name="LogPathText" Style="{StaticResource Body}" FontFamily="Consolas" FontSize="12"/>
-        <StackPanel Orientation="Horizontal" Margin="0,2,0,14">
-            <Button x:Name="OpenLogButton" Content="Open log folder" Style="{StaticResource SecondaryButton}" Margin="0"/>
-        </StackPanel>
 
         <Border x:Name="RebootPanel" Style="{StaticResource InfoBox}">
             <StackPanel>
@@ -31,5 +25,20 @@
                 </StackPanel>
             </StackPanel>
         </Border>
+
+        <Border Style="{StaticResource InfoBox}">
+            <StackPanel>
+                <TextBlock Text="Good to know for later" Style="{StaticResource SectionTitle}" Margin="0,0,0,2"/>
+                <TextBlock x:Name="UninstalledText" Style="{StaticResource Body}" Visibility="Collapsed"/>
+                <TextBlock Style="{StaticResource Body}" Margin="0"
+                           Text="If something is missing or does not work any more, open UDP again with the same command. Its first page has &quot;Put apps back&quot;, &quot;Restore this PC&quot; and the logs."/>
+            </StackPanel>
+        </Border>
+
+        <TextBlock Text="Log file" Style="{StaticResource SectionTitle}"/>
+        <TextBlock x:Name="LogPathText" Style="{StaticResource Body}" FontFamily="Consolas" FontSize="12"/>
+        <StackPanel Orientation="Horizontal" Margin="0,2,0,14">
+            <Button x:Name="OpenLogButton" Content="Open log folder" Style="{StaticResource SecondaryButton}" Margin="0"/>
+        </StackPanel>
     </StackPanel>
 </ScrollViewer>

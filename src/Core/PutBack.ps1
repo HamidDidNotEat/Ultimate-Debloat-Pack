@@ -57,7 +57,7 @@ function Test-UdpKnownAppInstalled {
 function Get-UdpPutBackWay {
     param([Parameter(Mandatory)][hashtable]$Context, $App, $Known, [string[]]$Languages)
 
-    $way = @{ Method = 'page'; Id = ''; Languages = @($Languages); Family = ''; Publisher = ''; Page = ''; PageLabel = 'Open its website' }
+    $way = @{ Method = 'page'; Id = ''; Also = @(); Languages = @($Languages); Family = ''; Publisher = ''; Page = ''; PageLabel = 'Open its website' }
     $pages = $Context.Config.apps.storePages
     $office = $null
     if ($App) {
@@ -87,7 +87,17 @@ function Get-UdpPutBackWay {
         if ($way.Id) { $way.Page = $pages.product -f $way.Id } else { $way.Page = $pages.search -f [Uri]::EscapeDataString([string]$App.name) }
     }
     if ($way.Method -in 'store', 'winget' -and -not $Context.System.Winget -and $way.Id -ne $script:UdpStoreAppId) { $way.Method = 'page' }
+    if ($Known -and $Known.storeOnly) { $way.Method = 'page' }
     return $way
+}
+
+# The Store IDs of the parts of a known app that are not on this PC.
+function Get-UdpMissingParts {
+    param($Known, [object[]]$Installed)
+    if (-not $Known -or -not $Known.parts) { return }
+    foreach ($part in $Known.parts.PSObject.Properties) {
+        if (@($Installed | Where-Object { $_.package -eq $part.Name }).Count -eq 0) { [string]$part.Value }
+    }
 }
 
 function Format-UdpDay {
@@ -102,17 +112,30 @@ function Get-UdpPutBackItems {
     param([Parameter(Mandatory)][hashtable]$Context)
 
     $list = Invoke-UdpWithAppList -Context $Context -Action { Read-UdpAppList }
+    $removed = @(Select-UdpCountedApps -Context $Context -Apps $list.Removed)
     $items = @()
     $shown = @()
 
-    # One line per app: Office has an entry for every language, and some programs have two entries.
-    $groups = @($list.Removed | Group-Object -Property {
-            $office = Get-UdpOfficeProduct -App $_
-            if ($office) { $office.Product } else { ([string]$_.name).ToLowerInvariant() }
+    # What a known app needs besides itself (the widgets are three packages), by package name.
+    $partOf = @{}
+    foreach ($known in $Context.Config.apps.apps) { if ($known.parts) { foreach ($part in $known.parts.PSObject.Properties) { $partOf[$part.Name] = $known } } }
+
+    # One line per app: Office has an entry for every language, some programs have two entries, and a
+    # part goes with its app if both are gone. Two Store apps are never one, whatever their names say.
+    $groups = @($removed | Group-Object -Property {
+            $entry = $_
+            $office = Get-UdpOfficeProduct -App $entry
+            if ($office) { $office.Product }
+            elseif (Test-UdpStoreApp $entry) {
+                $whole = $partOf[[string]$entry.package]
+                if ($whole) { $main = @($removed | Where-Object { @($whole.packages) -contains $_.package })[0]; if ($main) { $entry = $main } }
+                $entry.id
+            }
+            else { ([string]$entry.name).ToLowerInvariant() }
         })
     foreach ($group in $groups) {
-        # The entry that says most about how it comes back, then the newest one.
-        $app = @($group.Group | Sort-Object -Descending -Property { [bool]$_.winget }, { [string]$_.removed })[0]
+        # The entry that says most about how it comes back (never just a part), then the newest one.
+        $app = @($group.Group | Sort-Object -Descending -Property { -not $partOf.ContainsKey([string]$_.package) }, { [bool]$_.winget }, { [string]$_.removed })[0]
         $known = Find-UdpKnownApp -Context $Context -App $app
         $office = Get-UdpOfficeProduct -App $app
         $name = [string]$app.name
@@ -125,6 +148,7 @@ function Get-UdpPutBackItems {
         }
         # Put back in another way, or with another program.
         elseif ($known -and (Test-UdpKnownAppInstalled -Known $known -Installed $list.Installed)) { continue }
+        if ($known.showName) { $name = [string]$known.name }
 
         $label = $name
         $text = "Uninstalled outside UDP, noticed on $(Format-UdpDay $app.removed)."
@@ -133,12 +157,15 @@ function Get-UdpPutBackItems {
             $shown += $known.name
             if (@($known.replaces) -contains $app.package) { $text += " $($known.replacesNote)"; $label = [string]$known.name }
             elseif ($known.note) { $text += " $($known.note)" }
+            elseif ($known.showName) { $text += " $($known.text)" }
         }
+        elseif ($partOf[[string]$app.package]) { $text += " $($partOf[[string]$app.package].partNote)" }
         $way = Get-UdpPutBackWay -Context $Context -App $app -Known $known -Languages $languages
+        $way.Also = @(Get-UdpMissingParts -Known $known -Installed $list.Installed)
         if ($way.Method -eq 'page') { $text += ' UDP cannot install it by itself.' }
         $items += [pscustomobject]@{
             Key = [string]$app.id; Ids = @($group.Group | ForEach-Object { [string]$_.id }); Name = $name; Label = $label; Text = $text.Trim(); After = [string]$known.after
-            Way = $way; Known = $false
+            Way = $way; Known = $false; Entry = $known; App = $app
         }
     }
     $items = @($items | Sort-Object -Property @{ Expression = { $_.Way.Method -eq 'page' } }, Name)
@@ -147,9 +174,11 @@ function Get-UdpPutBackItems {
         if ($known.suggest -eq $false -or $shown -contains $known.name) { continue }
         if ($known.windows11 -and -not $Context.System.IsWindows11) { continue }
         if (Test-UdpKnownAppInstalled -Known $known -Installed $list.Installed) { continue }
+        $way = Get-UdpPutBackWay -Context $Context -Known $known
+        $way.Also = @(Get-UdpMissingParts -Known $known -Installed $list.Installed)
         $items += [pscustomobject]@{
             Key = "Known\$($known.name)"; Ids = @(); Name = [string]$known.name; Label = [string]$known.name; Text = [string]$known.text; After = [string]$known.after
-            Way = (Get-UdpPutBackWay -Context $Context -Known $known); Known = $true
+            Way = $way; Known = $true; Entry = $known; App = $null
         }
     }
     return $items
@@ -194,7 +223,7 @@ function Find-UdpWingetId {
     $plain = $Name -replace '\s*\((?=[^)]*(x64|x86|arm64|64-bit|32-bit|[a-z]{2}-[A-Z]{2}|User|Machine))[^)]*\)', '' -replace '(?<![\w.])v?\d+(\.\d+)+[\w.+-]*', ''
     $plain = (($plain -replace '\s+', ' ') -replace '[\s-]+$', '').Trim()
     foreach ($try in @($plain, $Name | Where-Object { $_ } | Select-Object -Unique)) {
-        $text = Get-UdpProcessText -FilePath $winget -ArgumentList @('show', '--name', $try, '--exact', '--source', 'winget', '--accept-source-agreements', '--disable-interactivity')
+        $text = Get-UdpProcessText -FilePath $winget -ArgumentList @('show', '--name', $try, '--exact', '--source', 'winget', '--accept-source-agreements', '--disable-interactivity') -RetryCode $script:WingetCodes.InternalError
         if ($text -notmatch '(?m)^\S.*\[([^\[\]\s]+)\]\s*$') { continue }
         $id = $Matches[1]
         # The labels follow the language of Windows, so any line may be the one with the maker.
@@ -266,6 +295,7 @@ function Install-UdpOfficeProduct {
     Write-UdpLog "Configuration for $($setup.name): $configuration" -Level Detail
 
     # It downloads a few GB and prints nothing meanwhile, so it may be silent for longer than others.
+    Set-UdpStepText "Installing $Label"
     $code = Invoke-UdpProcess -FilePath $exe -ArgumentList @('/configure', $file) -WorkingDirectory $folder -Label $setup.name -QuietSeconds 2700 -Activity (
         "Installing $Label with $($setup.name). It downloads a lot and does not say how far it is. This can take 10 to 30 minutes, longer with a slow connection.")
     if (@(Get-UdpInstalledPrograms | Where-Object { $_.id -like "HKLM*\$Product - *" }).Count -gt 0) { return New-UdpStepResult -Status Success -Message 'It is back.' }
@@ -281,6 +311,7 @@ function Repair-UdpStore {
     [void](Invoke-UdpProcess -FilePath (Join-Path $env:SystemRoot 'System32\WSReset.exe') -ArgumentList @('-i') -Label 'WSReset')
     $watch = [System.Diagnostics.Stopwatch]::StartNew()
     Start-UdpActivity
+    Set-UdpStepText 'Windows is installing the Microsoft Store'
     try {
         while ($watch.Elapsed.TotalMinutes -lt 5) {
             Set-UdpActivity -Text 'Windows is installing the Microsoft Store. This can take a few minutes.' -Button 'Stop waiting'
@@ -290,6 +321,35 @@ function Repair-UdpStore {
     }
     finally { Stop-UdpActivity }
     return $false
+}
+
+# Is an app really here again? winget's word is not enough: an installer can end without an error and
+# leave nothing behind. $true, $false, or nothing when UDP cannot tell this app by its name.
+function Test-UdpAppIsBack {
+    param([Parameter(Mandatory)]$Item)
+    $entry = $Item.Entry
+    $family = [string]$Item.Way.Family
+    if ($family) { return (@(Get-UdpInstalledStoreApps | Where-Object { $_.id -eq "Store\$family" }).Count -gt 0) }
+    if ($entry -and ($entry.packages -or $entry.program -or $entry.appPath -or $entry.folder)) {
+        return (Test-UdpKnownAppInstalled -Known $entry -Installed (@(Get-UdpInstalledPrograms) + @(Get-UdpInstalledStoreApps)))
+    }
+    if (-not $Item.App) { return $null }
+    $plain = Get-UdpPlainAppName $Item.App.name
+    if (@(Get-UdpInstalledPrograms | Where-Object { $_.id -eq $Item.App.id -or (Get-UdpPlainAppName $_.name) -eq $plain }).Count -gt 0) { return $true }
+    # Its new version may be called something else.
+    return $null
+}
+
+# The Windows setting that keeps a known app switched off although it is installed, if there is one.
+function Get-UdpAppSwitchedOff {
+    param($Known)
+    if (-not $Known) { return $null }
+    foreach ($setting in $Known.offBy) {
+        if (-not $setting) { continue }
+        $value = (Get-ItemProperty -Path $setting.key -Name $setting.name -ErrorAction SilentlyContinue).($setting.name)
+        if ($null -ne $value -and [string]$value -eq [string]$setting.value) { return "$($setting.key)\$($setting.name)" }
+    }
+    return $null
 }
 
 # Puts one app back. Returns a step result; its message is shown next to the app.
@@ -323,8 +383,33 @@ function Restore-UdpApp {
         if (Repair-UdpStore -Context $Context) { return New-UdpStepResult -Status Success -Message 'It is back.' }
         return New-UdpStepResult -Status Failed -Message 'Windows did not install it. Restart Windows and try once more.'
     }
-    if (-not $install.Success) { return New-UdpStepResult -Status Failed -Message (Get-UdpWingetProblem -Code $install.ExitCode) }
+    if (-not $install.Success) {
+        # 0x8A150014: Microsoft takes apps out of what winget may install, but they stay in the Store.
+        if ($way.Method -eq 'store' -and $install.ExitCode -eq -1978335212) { return New-UdpStepResult -Status Failed -Message 'winget cannot install this app. Get it from its page in the Microsoft Store.' }
+        return New-UdpStepResult -Status Failed -Message (Get-UdpWingetProblem -Code $install.ExitCode)
+    }
+    $missing = 0
+    foreach ($part in $way.Also) { if (-not (Install-UdpWingetPackage -Context $Context -Id $part -Source 'msstore' -Label $Item.Label).Success) { $missing++ } }
+    if ($missing -gt 0) { return New-UdpStepResult -Status Partial -Message "It is back, but $missing of its parts could not be installed. Try again later." }
     if ($install.RebootRequired) { return New-UdpStepResult -Status Success -Message 'It is back after the next restart.' }
+
+    $back = $null
+    Set-UdpStepText 'Checking that it is back'
+    foreach ($attempt in 1..5) {
+        try { $back = Test-UdpAppIsBack -Item $Item } catch { Write-UdpLog "UDP could not check whether $($Item.Name) is back: $($_.Exception.Message)" -Level Detail; break }
+        if ($back -ne $false) { break }
+        # Some installers go on for a moment after they have ended.
+        Wait-UdpSeconds 3
+    }
+    if ($back -eq $false) {
+        Write-UdpLog "winget reported success, but Windows does not list $($Item.Name)." -Level Warning
+        return New-UdpStepResult -Status Partial -Message 'winget says that it is installed, but Windows does not list it. Look for it in the Start menu; if it is not there, try again.'
+    }
+    $off = Get-UdpAppSwitchedOff -Known $Item.Entry
+    if ($off) {
+        Write-UdpLog "$($Item.Name) is switched off by the Windows setting $off." -Level Warning
+        return New-UdpStepResult -Status Partial -Message 'It is back, but a Windows setting keeps it switched off. A tool such as ShutUp10++ or Win11Debloat has set that: undo it there.'
+    }
     if ($install.AlreadyInstalled) { return New-UdpStepResult -Status Success -Message 'It is already on this PC.' }
     return New-UdpStepResult -Status Success -Message 'It is back.'
 }
@@ -342,7 +427,8 @@ function Invoke-UdpPutBack {
         $result = New-UdpStepResult -Status Skipped -Message 'Not started: you stopped UDP.'
         if (-not $sync.Aborted) {
             $sync.CurrentStep = "$($item.Name) ($number of $($Items.Count))"
-            Set-UdpStepState -Context $Context -Id $item.Key -Status 'Running'
+            $Context.CurrentStepId = $item.Key
+            Set-UdpStepText 'Looking for it'
             Write-UdpLog "=== Putting back $($item.Name) ===" -Level Step
             try {
                 # Only the result object counts, never stray output of a command in there.
@@ -358,9 +444,10 @@ function Invoke-UdpPutBack {
                 if ($item.After) { $result.Message += " $($item.After)" }
                 if ($item.Ids.Count -gt 0) { Remove-UdpAppsFromList -Context $Context -Ids $item.Ids }
             }
-            $level = @{ Success = 'Success'; Skipped = 'Warning'; Failed = 'Error' }[$result.Status]
+            $level = @{ Success = 'Success'; Partial = 'Warning'; Skipped = 'Warning'; Failed = 'Error' }[$result.Status]
             Write-UdpLog "$($item.Name): $($result.Status). $($result.Message)" -Level $level
         }
+        $Context.CurrentStepId = $null
         Set-UdpStepState -Context $Context -Id $item.Key -Status $result.Status -Message $result.Message
         $sync.Progress = [int](100 * $number / $Items.Count)
         $results += [pscustomobject]@{ Key = $item.Key; Name = $item.Name; Status = $result.Status; Message = $result.Message; Way = $item.Way }

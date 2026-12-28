@@ -21,6 +21,21 @@
             </Grid>
         </Border>
 
+        <Border Style="{StaticResource InfoBox}" Margin="0,0,0,10">
+            <StackPanel>
+                <TextBlock Text="You can always come back" Style="{StaticResource SectionTitle}" Margin="0,0,0,2"/>
+                <TextBlock Style="{StaticResource Body}"
+                           Text="Looking for something later (logs, reports), want to change something, or want this PC back as it was before? Just open UDP again with the same command:"/>
+                <TextBox x:Name="StartCommandText" IsReadOnly="True" FontFamily="Consolas" FontSize="12.5" Padding="8,5" Margin="0,2,0,8" HorizontalAlignment="Left"
+                         BorderBrush="{StaticResource InfoBorderBrush}" Background="{StaticResource SurfaceBrush}" Foreground="{StaticResource TextBrush}"/>
+                <TextBlock x:Name="RestoreText" Style="{StaticResource Body}" Visibility="Collapsed"/>
+                <StackPanel Orientation="Horizontal" Margin="0,0,0,2">
+                    <Button x:Name="RestoreButton" Content="Restore this PC" Style="{StaticResource SecondaryButton}" Margin="0"/>
+                    <Button x:Name="OpenLogsButton" Content="Open the logs folder" Style="{StaticResource SecondaryButton}"/>
+                </StackPanel>
+            </StackPanel>
+        </Border>
+
         <Border Style="{StaticResource Card}">
             <StackPanel>
                 <TextBlock Text="What UDP does" Style="{StaticResource SectionTitle}" Margin="0,0,0,4"/>

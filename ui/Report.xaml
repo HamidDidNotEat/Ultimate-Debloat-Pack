@@ -29,6 +29,10 @@
                         <ProgressBar IsIndeterminate="True" Height="4" Margin="0,6,0,2" Foreground="{StaticResource AccentBrush}"/>
                     </StackPanel>
                 </Border>
+                <Border x:Name="RestoreBox" Style="{StaticResource WarningBox}" Visibility="Collapsed">
+                    <TextBlock Style="{StaticResource Body}" Margin="0"
+                               Text="Windows has deleted the restore point UDP made before the changes, probably because its room was full. This PC cannot be put back in one step any more. Single parts can still be undone: open UDP again and click &quot;Restore this PC&quot;."/>
+                </Border>
                 <Border x:Name="TableCard" Style="{StaticResource Card}" Visibility="Collapsed">
                     <Grid x:Name="Table"/>
                 </Border>

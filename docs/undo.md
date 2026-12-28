@@ -1,16 +1,45 @@
 # How to undo UDP's changes
 
-## Everything at once: System Restore
+## Everything at once: Restore this PC
 
 UDP creates a restore point named **"UDP (Ultimate Debloat Pack) <date> <time>"** before it changes anything. If System Protection was off on the system drive, UDP turns it on first.
 
-1. Open Start, type **Create a restore point** and open it.
-2. Click **System Restore...** and choose the UDP restore point.
-3. Follow the steps. Windows restarts.
+1. Save your work in other programs.
+2. Start UDP and click **Restore this PC** on the first page (from v0.1.20).
+3. Choose the moment to go back to and click **Restore...**. Windows restarts and puts itself back. This takes 10 to 30 minutes: do not switch the PC off meanwhile.
 
-System Restore brings back system files, drivers, installed programs and registry settings. It does not touch your personal files.
+![The window "Restore this PC"](images/restore.png)
 
-If Windows does not start normally: boot into the recovery environment (hold Shift while clicking Restart) and choose *Troubleshoot > Advanced options > System Restore*.
+- **Comes back:** Windows' settings, drivers and uninstalled desktop programs.
+- **Goes away:** programs and updates installed after that moment, such as the browser UDP installed.
+- **Stays as it is:** your documents, pictures and other files of your own.
+- **Store apps** do not always come back, and some may not open at first. Start UDP again and use **Put apps back**.
+
+UDP uses Windows' own System Restore for this. **Without UDP:** press Windows + R, type `rstrui` and choose the UDP restore point. **If Windows does not start normally,** use the recovery menu, as described next.
+
+### If Windows has updated itself since then
+
+Going back to a moment before a Windows update can end in a blue screen when it is started from inside Windows. [Microsoft documents this](https://learn.microsoft.com/windows/win32/sr/restore-points) for Windows 10 and says to use the recovery menu instead. UDP notices such an update and then restarts the PC into that menu:
+
+1. Take a photo of the steps first: UDP cannot be open there.
+2. In the blue menu, choose *Troubleshoot > Advanced options > System Restore*. The menu is in the language of Windows, and may ask for your keyboard first.
+3. An encrypted drive asks for its recovery key. You find it at [aka.ms/myrecoverykey](https://aka.ms/myrecoverykey), for example on your phone.
+4. Click *Next*, choose the UDP restore point, then *Next* and *Finish*.
+
+By hand, you get to this menu by holding Shift while you click *Restart* in the Start menu, or with `reagentc /boottore` in Terminal (administrator) and a restart. The second way also works over Remote Desktop and in the window of a virtual machine. *Continue* leaves the menu without changing anything.
+
+### Is the restore point still there?
+
+Windows deletes restore points by itself: **all of them at once when their room is full**, and old ones after a while. Their room is often only 2 to 5% of the drive. On our test PC, one monthly Windows update filled it within minutes, and the restore point was gone 46 minutes after UDP had made it. So UDP
+
+- raises that limit to 10% of the drive: at least 20 GB, at most 50 GB, and never more than half of what is free. It takes no space at once, but over time Windows can use all of it. You can lower it under Start > *Create a restore point* > *Configure*.
+- raises the maximum of Windows 11's *point-in-time restore* as well (*Settings > System > Recovery*). That feature uses the same room, is on by default on drives of 200 GB and more, and sets the limit back to its own maximum, 2% of the drive, after every start.
+- looks at the end of the run whether the restore point still exists, and warns you if it does not.
+- says so in the report after the restart, and on its first page every time you open it.
+
+**Before you run UDP:** let Windows finish its updates (*Settings > Windows Update*, then Start > Power > *Update and restart*), and keep more than 20 GB free. The restore point then lasts longer, and going back is simpler.
+
+If the restore point is gone, you can still undo single parts, as described below. Within about 72 hours there can be another way back: [point-in-time restore](https://learn.microsoft.com/windows/configuration/point-in-time-restore/) keeps the whole state of the PC, your own files included, and is started from the recovery menu under *Troubleshoot*.
 
 ## A removed app or program: put it back
 
@@ -31,10 +60,12 @@ UDP notes everything that gets uninstalled. Start UDP, click **Put apps back** o
 
 ## What UDP leaves on the PC
 
-- `%ProgramData%\UDP\logs\`: one log file per run, plus Win11Debloat's transcript.
+- `%ProgramData%\UDP\logs\`: one log file per run, plus Win11Debloat's transcript. UDP opens this folder for you: *Open the logs folder*, at the bottom left of its window.
 - `%ProgramData%\UDP\state.json`: the browser policies UDP created, so they can be reverted, and how far your last run got. **Please do not delete it**: without it UDP cannot undo those policies, continue a run that was cut off or show your before/after report.
 - `%ProgramData%\UDP\apps\`: the list of installed and uninstalled apps, for *Put apps back*. It stays on your PC.
 - `%ProgramData%\UDP\reports\`: your before/after reports.
+- `%ProgramData%\UDP\ooshutup10.cfg`: your settings file for ShutUp10++, if you chose one.
+- System Protection stays on, with the room for restore points described above, also in the settings of point-in-time restore.
 - `%ProgramData%\UDP\TaskbarLayout.xml` and `DefaultAssociations.xml`: the files behind the taskbar and default apps policies, if you used those options.
 - Programs you chose to keep: the browser, BCU in "Keep it installed" mode, NVCleanstall.
 

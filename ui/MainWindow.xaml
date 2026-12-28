@@ -27,6 +27,8 @@
                     </StackPanel>
                 </StackPanel>
                 <TextBlock x:Name="VersionText" DockPanel.Dock="Bottom" Margin="18,0" FontSize="11" Foreground="#6B7280"/>
+                <Button x:Name="LogsButton" DockPanel.Dock="Bottom" Content="Open the logs folder" Style="{StaticResource SidebarButton}"
+                        ToolTip="What UDP and its tools did on this PC, one file for each start"/>
                 <StackPanel x:Name="NavList" Margin="0,0,0,0"/>
             </DockPanel>
         </Border>
@@ -43,8 +45,10 @@
                     </Border.Effect>
                     <DockPanel LastChildFill="True">
                         <TextBlock x:Name="OverlayTitle" DockPanel.Dock="Top" Style="{StaticResource PageTitle}" FontSize="19"/>
-                        <StackPanel x:Name="OverlayButtons" DockPanel.Dock="Bottom" Orientation="Horizontal"
-                                    HorizontalAlignment="Right" Margin="0,16,0,0"/>
+                        <DockPanel DockPanel.Dock="Bottom" Margin="0,16,0,0" LastChildFill="True">
+                            <StackPanel x:Name="OverlayButtons" DockPanel.Dock="Right" Orientation="Horizontal"/>
+                            <TextBlock x:Name="OverlayHint" Style="{StaticResource Muted}" Margin="0,0,12,0" VerticalAlignment="Center"/>
+                        </DockPanel>
                         <ScrollViewer x:Name="OverlayScroll" VerticalScrollBarVisibility="Auto" MaxHeight="460">
                             <StackPanel x:Name="OverlayBody" Margin="0,0,10,0"/>
                         </ScrollViewer>

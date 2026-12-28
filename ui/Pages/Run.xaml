@@ -16,11 +16,19 @@
             </DockPanel>
         </Border>
 
+        <Border x:Name="GuideBox" Style="{StaticResource InfoBox}" Visibility="Collapsed">
+            <DockPanel LastChildFill="True">
+                <Button x:Name="GuideButton" DockPanel.Dock="Right" Content="Show the instructions" Style="{StaticResource SecondaryButton}"
+                        VerticalAlignment="Center" Margin="14,0,0,0"/>
+                <TextBlock x:Name="GuideBoxText" Style="{StaticResource Body}" Margin="0" VerticalAlignment="Center"/>
+            </DockPanel>
+        </Border>
+
         <Border Style="{StaticResource Card}">
             <StackPanel x:Name="StepList"/>
         </Border>
 
         <TextBlock Style="{StaticResource Muted}"
-                   Text="Every action is written to the log below. When a tool needs you, UDP explains what to do first, opens it, and continues by itself when you close it. Only one tool window is open at a time. If Windows restarts before the run is finished, UDP opens again after you sign in and offers to do the rest."/>
+                   Text="Every action is written to the log below. When a tool needs you, UDP explains what to do first, opens it, keeps the instructions on screen, and continues by itself when you close it. Only one tool window is open at a time. If Windows restarts before the run is finished, UDP opens again after you sign in and offers to do the rest."/>
     </StackPanel>
 </ScrollViewer>

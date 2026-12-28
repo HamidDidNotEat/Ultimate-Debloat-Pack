@@ -2,6 +2,8 @@
 # Return codes from https://github.com/microsoft/winget-cli/blob/master/doc/windows/package-manager/winget/returnCodes.md
 
 $script:WingetCodes = @{
+    # Several programs used winget at the same moment. It passes by itself: asking again is enough.
+    InternalError           = -1978335231  # 0x8A150001
     NoPackagesFound         = -1978335212  # 0x8A150014
     UpdateNotApplicable     = -1978335189  # 0x8A15002B
     PackageAlreadyInstalled = -1978335135  # 0x8A150061
@@ -29,13 +31,28 @@ function Get-UdpWingetPath {
     return $null
 }
 
-function Test-UdpWingetPackageInstalled {
+# Runs winget, again when it has an internal error. Returns its exit code.
+function Invoke-UdpWinget {
+    param([Parameter(Mandatory)][string]$FilePath, [string[]]$ArgumentList, [string]$Label, [int]$QuietSeconds = 420)
+    foreach ($attempt in 1..3) {
+        $code = Invoke-UdpProcess -FilePath $FilePath -ArgumentList $ArgumentList -Label $Label -QuietSeconds $QuietSeconds
+        if ($code -ne $script:WingetCodes.InternalError -or $attempt -eq 3) { return $code }
+        # Not Wait-UdpSeconds: the cleanup needs this too, also after you stopped the run.
+        Start-Sleep -Milliseconds 700
+    }
+}
+
+# Is it on this PC? Installed, Missing, or Unknown when winget gives no clear answer.
+function Get-UdpWingetPackageState {
     param([Parameter(Mandatory)][string]$Id)
 
     $winget = Get-UdpWingetPath
-    if (-not $winget) { return $false }
+    if (-not $winget) { return 'Unknown' }
     $arguments = @('list', '--id', $Id, '--exact', '--accept-source-agreements', '--disable-interactivity')
-    return ((Invoke-UdpProcess -FilePath $winget -ArgumentList $arguments -Label 'winget list' -QuietSeconds 90) -eq 0)
+    $code = Invoke-UdpWinget -FilePath $winget -ArgumentList $arguments -Label 'winget list' -QuietSeconds 90
+    if ($code -eq 0) { return 'Installed' }
+    if ($code -eq $script:WingetCodes.NoPackagesFound) { return 'Missing' }
+    return 'Unknown'
 }
 
 # Installs a package. Returns an object with Success, AlreadyInstalled, RebootRequired and ExitCode.
@@ -67,6 +84,7 @@ function Install-UdpWingetPackage {
     }
 
     $result = $null
+    Set-UdpStepText "Installing $Label"
     foreach ($attempt in 1, 2) {
         $code = Invoke-UdpProcess -FilePath $winget -ArgumentList $arguments -Label "winget install $Id" -Activity "Installing $Label with winget. winget downloads it first, which can take a few minutes."
         $already = ($code -eq $script:WingetCodes.PackageAlreadyInstalled -or
@@ -102,7 +120,7 @@ function Uninstall-UdpWingetPackage {
         Write-UdpLog "[dry run] would run: winget $($arguments -join ' ')" -Level DryRun
         return $true
     }
-    $code = Invoke-UdpProcess -FilePath $winget -ArgumentList $arguments -Label "winget uninstall $Id"
+    $code = Invoke-UdpWinget -FilePath $winget -ArgumentList $arguments -Label "winget uninstall $Id"
     return ($code -eq 0)
 }
 

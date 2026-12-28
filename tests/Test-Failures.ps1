@@ -230,6 +230,37 @@ try {
         $counter.Installs = 0
         Assert-Udp (-not (Install-UdpWingetPackage -Context $context -Id 'Test').Success -and $counter.Installs -eq 1) 'winget: a cancelled installation is not started again'
 
+        # "Internal error" (0x8A150001): another program used winget at the same moment.
+        & {
+            $asked = @{ Count = 0; Codes = @() }
+            function Invoke-UdpProcess { param($FilePath, $ArgumentList, $Label) $asked.Count++; return $asked.Codes[$asked.Count - 1] }
+            $state = { param([int[]]$Codes) $asked.Count = 0; $asked.Codes = $Codes; Get-UdpWingetPackageState -Id 'Test' }
+            Assert-Udp ((& $state @(-1978335231, 0)) -eq 'Installed' -and $asked.Count -eq 2 -and (& $state @(-1978335231, -1978335212)) -eq 'Missing' -and $asked.Count -eq 2) 'winget: its internal error passes, so UDP asks again'
+            Assert-Udp ((& $state @(-1978335231, -1978335231, -1978335231, 0)) -eq 'Unknown' -and $asked.Count -eq 3) 'winget: when it does not pass, the answer is "unknown", not "not installed"'
+        }
+        # A tool that UDP gets with winget for one run is removed afterwards, but never one of yours.
+        & {
+            $tool = [pscustomobject]@{ name = 'Tool'; winget = 'Test.Tool' }
+            $now = @{ State = ''; Cleanup = 0 }
+            function Get-UdpWingetPackageState { param($Id) return $now.State }
+            function Register-UdpCleanup { $now.Cleanup++ }
+            function Find-UdpWingetPortableFile { return [pscustomobject]@{ FullName = 'tool.exe' } }
+            function Assert-UdpSignature { }
+            $codes = @(0, 0, 0)
+            $counter.Installs = 0
+            $counts = foreach ($answer in 'Installed', 'Unknown', 'Missing') { $now.State = $answer; [void](Get-UdpPortableFromWinget -Context $context -Tool $tool -ExeName 'tool.exe'); $now.Cleanup }
+            Assert-Udp (($counts -join ',') -eq '0,0,1') 'winget: a tool is removed after the run only when it surely was not yours'
+        }
+        $fake = Join-Path $context.WorkDir 'winget-test.cmd'
+        [System.IO.File]::WriteAllText($fake, "@if exist `"%~dp0asked.txt`" (echo v1.30.320& exit /b 0)`r`n@echo x>`"%~dp0asked.txt`"`r`n@exit /b -1978335231`r`n")
+        $mark = Join-Path $context.WorkDir 'asked.txt'
+        $version = & { function Get-Command { param($Name, $ErrorAction) return [pscustomobject]@{ Source = $fake } }; Get-UdpWingetVersion }
+        $first = Test-Path -LiteralPath $mark
+        Remove-Item -LiteralPath $mark
+        $text = Get-UdpProcessText -FilePath $fake -ArgumentList @('list') -RetryCode -1978335231
+        Remove-Item -LiteralPath $mark
+        Assert-Udp ($first -and $version -eq 'v1.30.320' -and $text -like 'v1.30.320*' -and $null -eq (Get-UdpProcessText -FilePath $fake -ArgumentList @('list'))) 'winget: one failed answer at the start does not mean "no winget"'
+
         $bcu = $config.tools.bcu
         function Get-UdpGitHubLatestTag { param($Repo) throw 'no answer' }
         Assert-Udp ((Get-UdpBcuRelease -Tool $bcu).Sha256 -eq $bcu.githubRelease.knownGood.sha256) 'BCU: the known good version is used when GitHub does not answer'
@@ -260,7 +291,7 @@ try {
         $seen = @{ Installed = @('Test.Clock', 'Vendor.Test.OldManager', 'Test.Notes', 'Test.Store'); After = @(); Arguments = @(); Output = @(); Choices = @(); Answer = 'remove'; Untick = ''; Winget = $true; Copilot = $false }
         function Get-UdpStoreAppNames { return $seen.Installed }
         function Get-UdpWingetPath { if ($seen.Winget) { return 'winget.exe' } }
-        function Test-UdpWingetPackageInstalled { param($Id) return $seen.Copilot }
+        function Get-UdpWingetPackageState { param($Id) if (-not $seen.Winget) { return 'Unknown' }; if ($seen.Copilot) { return 'Installed' }; return 'Missing' }
         function Invoke-UdpProcess {
             param($FilePath, $Label, $Lines, $WorkingDirectory, $ArgumentList)
             $seen.Arguments = $ArgumentList
@@ -323,6 +354,176 @@ try {
         $seen.Choices = @()
         $result = Invoke-UdpWin11Debloat -Context $context -Options @{ Mode = 'Defaults' }
         Assert-Udp (($seen.Arguments -contains '-RunDefaults') -and $seen.Choices.Count -eq 0) 'If its app list ever changes its format, Win11Debloat makes the choice itself, as before'
+    }
+
+    Test-UdpGroup 'Runs' 'What Win11Debloat did in its own window' {
+        $context = New-UdpTestContext
+        $context.Win11DebloatRelease = [pscustomobject]@{ Tag = 'test'; Root = $context.WorkDir; Script = (Join-Path $context.WorkDir 'Win11Debloat.ps1') }
+        [System.IO.File]::WriteAllText($context.Win11DebloatRelease.Script, 'param([string]$Language, [string]$LogPath)')
+        $seen = @{ Installed = @(); Lines = @() }
+        function Get-UdpStoreAppNames { return $seen.Installed }
+        function Get-UdpWin11DebloatCatalog { param($Context, $Release) return @([pscustomobject]@{ Ids = @('Test.Clock'); Name = 'Clock'; Description = ''; Recommended = $true; Winget = $false }) }
+        function Request-UdpDecision { param($Context, $Kind, $Title, $Body, $Buttons) return 'launch' }
+        function Invoke-UdpInteractiveProcess {
+            param($FilePath, $ArgumentList, $WorkingDirectory, $Label)
+            $folder = $ArgumentList[[array]::IndexOf($ArgumentList, '-LogPath') + 1]
+            [System.IO.File]::AppendAllText((Join-Path $folder 'Win11Debloat.log'), (@("D$([char]0xE9)but de la transcription") + $seen.Lines + '' -join "`r`n"), [System.Text.Encoding]::UTF8)
+            return [pscustomobject]@{ ExitCode = 0; Shown = $true; Seconds = 60 }
+        }
+        $run = { param([string[]]$Lines, [string[]]$Installed) $seen.Lines = $Lines; $seen.Installed = $Installed; Invoke-UdpWin11Debloat -Context $context -Options @{ Mode = 'Window' } }
+
+        $result = & $run @('> Removing selected apps for all users...', 'Removing Test.Clock', '> Disabling Bing...', "L'op$([char]0xE9)ration a r$([char]0xE9)ussi.", "AVERTISSEMENT : 1 feature change(s) failed. See output above for details.") @()
+        Assert-Udp ($result.Status -eq 'Partial' -and $result.Message -like '*1 setting(s) could not be applied*') "A setting that failed is said ($($result.Message))"
+        $result = & $run @('> Creating registry backup...', '> Removing selected apps for all users...', 'Removing Test.Clock', '> Disabling Bing...', '> Disabling tips...', 'All changes have been applied successfully!') @('Test.Other')
+        Assert-Udp ($result.Status -eq 'Success' -and $result.Message -like '*took care of 2 setting(s) and the apps you chose. UDP checked: these apps are gone.*') 'and only the last run in its log counts'
+        $result = & $run @('> Removing selected apps for all users...', 'Removing Test.Clock', 'All changes have been applied successfully!') @('Test.Clock')
+        Assert-Udp ($result.Status -eq 'Partial' -and $result.Message -like '*1 app(s) are still there (Clock)*') 'An app that is still there is named, even when Win11Debloat reports success'
+        $result = & $run @('> Removing selected apps for the current user...', 'Removing Test.Clock', 'All changes have been applied successfully!') @('Test.Clock')
+        Assert-Udp ($result.Status -eq 'Success') 'but not when it was only to go for one user'
+        $result = & $run @('> Disabling Bing...', 'AVERTISSEMENT : Script execution was cancelled by the user. Any remaining changes were not applied.') @()
+        Assert-Udp ($result.Status -eq 'Partial' -and $result.Message -like '*you stopped it before it was finished*') 'A run that was cancelled is not called done'
+        $result = & $run @('> Creating registry backup...', 'Error: Registry backup failed before applying changes.', '> Disabling Bing...') @()
+        Assert-Udp ($result.Status -eq 'Partial' -and $result.Message -like '*it ended with an error (Registry backup failed before applying changes)*') 'An error that stopped it is said'
+        $result = & $run @('') @()
+        Assert-Udp ($result.Status -eq 'Skipped' -and $result.Message -like '*without applying anything*') 'Closing it without applying anything is not called done either'
+    }
+
+    Test-UdpGroup 'Runs' 'The restore point, and going back to it' {
+        $context = New-UdpTestContext
+        $seen = @{ Runs = @(); Points = @(); Code = 0; Started = @(); Task = $true; Boot = (Get-Date).AddDays(-1); Last = 1; Exit = 0; Update = [datetime]::MinValue }
+        # Exits: the exit codes of the next programs, then Exit.
+        function Invoke-UdpProcess {
+            param($FilePath, $ArgumentList, $Label)
+            $seen.Runs += "$(Split-Path -Leaf $FilePath) $($ArgumentList -join ' ')"
+            if ($seen.Exits.Count -eq 0) { return $seen.Exit }
+            $code, $seen.Exits = $seen.Exits
+            return $code
+        }
+        function Get-UdpLastWindowsUpdate { return $seen.Update }
+        function Invoke-CimMethod { param($Namespace, $ClassName, $MethodName, $Arguments, $ErrorAction) $seen.Runs += "$ClassName.$MethodName $($Arguments.SequenceNumber)"; if ($MethodName -eq 'Restore') { return @{ ReturnValue = $seen.Code } } return @{ ReturnValue = $seen.Last } }
+        function Get-CimInstance { param($ClassName, $ErrorAction) return @{ LastBootUpTime = $seen.Boot } }
+        function Start-Process { param($FilePath, $ArgumentList, $WindowStyle) $seen.Started += "$(Split-Path -Leaf $FilePath) $ArgumentList" }
+        function Unregister-UdpRestartTask { param($Context) $seen.Task = $false }
+        $space = { param($Limit, $Used, $Size, $Free) @{ Limit = $Limit * 1GB; Used = $Used * 1GB; Size = $Size * 1GB; Free = $Free * 1GB } }
+
+        # Point-in-time restore's own maximum. Value: $null while nobody has changed it.
+        $setting = @{ There = $false; Value = $null; Set = @() }
+        function Test-Path { param($Path, $LiteralPath, $PathType, $ErrorAction) if ($Path -like '*\PITR\Settings') { return $setting.There } Microsoft.PowerShell.Management\Test-Path @PSBoundParameters }
+        function Get-ItemProperty { param($Path, $ErrorAction) if ($null -ne $setting.Value) { return [pscustomobject]@{ MaxGlobalSize_UX = $setting.Value } } }
+        function Set-ItemProperty { param($Path, $Name, $Value, $Type, $ErrorAction) if ($setting.Broken) { throw 'access denied' } $setting.Set += "$Name=$Value"; $setting.Value = $Value }
+
+        # The first one is the test PC whose restore point was gone after 46 minutes.
+        Assert-Udp ((Get-UdpWantedRestoreSpace -Space (& $space 3.94 0.46 78.9 43.6)) -eq 20GB -and (Get-UdpWantedRestoreSpace -Space (& $space 6 1 400 200)) -eq 40GB -and (Get-UdpWantedRestoreSpace -Space (& $space 19 1 2000 1500)) -eq 50GB) 'A restore point gets 10% of the drive, between 20 and 50 GB'
+        Assert-Udp ((Get-UdpWantedRestoreSpace -Space (& $space 1.3 1 64 6)) -eq 4GB) 'but never more than half of what is free'
+        Expand-UdpRestoreSpace -Space (& $space 3.94 0.46 78.9 43.6)
+        Assert-Udp ($seen.Runs.Count -eq 1 -and $seen.Runs[0] -eq "vssadmin.exe resize shadowstorage /for=$env:SystemDrive /on=$env:SystemDrive /maxsize=20480MB" -and $setting.Set.Count -eq 0) 'Windows'' own tool makes the room larger'
+        Expand-UdpRestoreSpace -Space @{ Limit = -1; Used = 0; Size = 64GB; Free = 60GB }
+        Expand-UdpRestoreSpace -Space (& $space 75 1 500 200)
+        Assert-Udp ($seen.Runs.Count -eq 1) 'and never smaller'
+
+        $setting.There = $true
+        Expand-UdpRestoreSpace -Space (& $space 75 1 500 200)
+        Assert-Udp ($seen.Runs.Count -eq 1 -and ($setting.Set -join ',') -eq 'MaxGlobalSize_UX=51200') 'Point-in-time restore gets the same maximum, or it would take the room back after the next start'
+        Expand-UdpRestoreSpace -Space (& $space 75 1 500 200)
+        $setting.Value = $null
+        Expand-UdpRestoreSpace -Space (& $space 40 1 2000 30)
+        Assert-Udp ($setting.Set.Count -eq 1) 'which also never becomes smaller, not even than Windows'' own 2%'
+        $setting.Broken = $true
+        Expand-UdpRestoreSpace -Space (& $space 9.3 1 464 117)
+        Assert-Udp ($seen.Runs.Count -eq 2 -and $seen.Runs[1] -like '*/maxsize=47513MB') 'If that setting cannot be changed, the room still gets larger'
+
+        Assert-Udp ((Get-UdpRestoreSpaceNote -Space (& $space 10 1 64 12.5)) -like ' Only 12 GB are free*' -and (Get-UdpRestoreSpaceNote -Space (& $space 10 1 64 30)) -eq '' -and (Get-UdpRestoreSpaceNote -Space $null) -eq '') 'UDP warns when so little is free that Windows may delete it'
+
+        # As Windows reported it on the test PC: this one was made after UDP's own had been deleted.
+        function Get-ComputerRestorePoint { param($ErrorAction) return [pscustomobject]@{ SequenceNumber = 2; Description = 'Scheduled Checkpoint'; CreationTime = '20261227155007.413807-000' } }
+        $local = [datetime]'2026-12-27T15:50:07Z'
+        $before = Get-UdpRestorePoints
+        $seen.Update = $local.AddMinutes(20)
+        $after = Get-UdpRestorePoints
+        $seen.Update = [datetime]::MinValue
+        Assert-Udp ($before.Number -eq 2 -and -not $before.Own -and [math]::Abs(($before.Date - $local).TotalSeconds) -lt 1) 'A restore point is read with its local time'
+        Assert-Udp (-not $before.Updated -and $after.Updated) 'and UDP knows whether Windows has updated itself since'
+
+        function Get-UdpRestorePoints { param($Context) if ($seen.Points -is [string]) { throw $seen.Points } $seen.Points }
+        $point = [pscustomobject]@{ Number = 7; Name = 'UDP (Ultimate Debloat Pack) 2026-12-27 15:30'; Date = [datetime]'2026-12-27T15:30:31'; Own = $true }
+        $context.RestorePoint = $point.Name
+        $seen.Points = @($point)
+        $kept = Test-UdpRestorePointKept -Context $context
+        $seen.Points = @()
+        Assert-Udp ($kept -and -not (Test-UdpRestorePointKept -Context $context)) 'A restore point that Windows deleted during the run is noticed'
+        $seen.Points = 'access denied'
+        Assert-Udp (Test-UdpRestorePointKept -Context $context) 'When Windows does not say, UDP does not raise an alarm'
+
+        $note = Join-Path $env:ProgramData 'UDP\restore.json'
+        $seen.Runs = @()
+        $seen.Code = 2147943458
+        $result = Invoke-UdpSystemRestore -Context $context -Point $point
+        Assert-Udp ($result.Status -eq 'Failed' -and $result.Message -like '*0x80070422*' -and $seen.Started.Count -eq 0 -and -not (Test-Path -LiteralPath $note)) 'When Windows refuses a restore, the PC is not restarted'
+        $context.DryRun = $true
+        $before = $seen.Runs.Count
+        [void](Invoke-UdpSystemRestore -Context $context -Point $point)
+        Assert-Udp ($seen.Runs.Count -eq $before -and $seen.Started.Count -eq 0) 'A dry run restores nothing'
+        $context.DryRun = $false
+        $seen.Code = 0
+        $result = Invoke-UdpSystemRestore -Context $context -Point $point
+        Assert-Udp ($result.Status -eq 'Success' -and $seen.Runs[-1] -eq 'SystemRestore.Restore 7' -and $seen.Started.Count -eq 1 -and $seen.Started[0] -like 'shutdown.exe /r *' -and -not $seen.Task) 'A restore tells Windows which point, then restarts the PC once'
+        Assert-Udp ($null -eq (Get-UdpRestoreOutcome) -and (Test-Path -LiteralPath $note)) 'Before that restart there is nothing to report'
+        $seen.Boot = (Get-Date).AddMinutes(5)
+        $outcome = Get-UdpRestoreOutcome
+        Assert-Udp ($outcome.Worked -and $outcome.Date -eq $point.Date -and $null -eq (Get-UdpRestoreOutcome)) 'After it, UDP says once whether Windows could do it'
+        [void](Invoke-UdpSystemRestore -Context $context -Point $point)
+        $seen.Last = 0
+        Assert-Udp ((Get-UdpRestoreOutcome).Worked -eq $false) 'also when it failed'
+
+        # Windows has updated itself after the restore point.
+        $seen.Runs = @()
+        $seen.Started = @()
+        $seen.Update = $point.Date.AddMinutes(38)
+        $result = Invoke-UdpSystemRestore -Context $context -Point $point
+        Assert-Udp ($result.Status -eq 'Skipped' -and $seen.Runs.Count -eq 0 -and $seen.Started.Count -eq 0) 'After a Windows update, nothing is restored from inside Windows'
+        $recovery = { param([int[]]$Codes) $seen.Runs = @(); $seen.Exits = @($Codes); Restart-UdpToRecovery -Context $context -Point $point }
+        $result = & $recovery @(0, 0)
+        # Not "shutdown /r /o": Windows refuses that in a remote session (code 87).
+        Assert-Udp ($result.Status -eq 'Success' -and $seen.Runs.Count -eq 2 -and $seen.Runs[0] -eq 'ReAgentc.exe /boottore' -and $seen.Runs[1] -like 'shutdown.exe /r /t 15 /c *' -and -not (Test-Path -LiteralPath $note)) 'but the PC restarts into Windows'' recovery menu'
+        $result = & $recovery @(2, 0, 0, 0)
+        Assert-Udp ($result.Status -eq 'Success' -and (($seen.Runs | Select-Object -First 3) -join ', ') -eq 'ReAgentc.exe /boottore, ReAgentc.exe /enable, ReAgentc.exe /boottore') 'When that menu is switched off, UDP switches it on'
+        $result = & $recovery @(2, 2, 2)
+        Assert-Udp ($result.Status -eq 'Failed' -and $result.Message -like '*(code 2). Nothing was changed.*' -and @($seen.Runs -like 'shutdown*').Count -eq 0) 'Without that menu, the PC is not restarted and UDP says so'
+        $result = & $recovery @(0, 1190)
+        Assert-Udp ($result.Status -eq 'Failed' -and $result.Message -like '*1190*Restart it in the Start menu*') 'When only the restart does not work, UDP asks for it'
+        $context.DryRun = $true
+        [void](& $recovery @())
+        Assert-Udp ($seen.Runs.Count -eq 0) 'A dry run does not restart the PC either'
+    }
+
+    Test-UdpGroup 'Runs' 'What a step is doing' {
+        $context = New-UdpTestContext
+        $state = { $context.Sync.StepStates['browser'] }
+        Set-UdpStepText 'Nobody is running'
+        $context.CurrentStepId = 'browser'
+        $context.PreparingEntry = @{ Cancel = $false }
+        Set-UdpStepText 'A later step is being prepared'
+        $context.Remove('PreparingEntry')
+        Assert-Udp ($context.Sync.StepStates.Count -eq 0) 'Only the running step says what it is doing'
+
+        # A question nobody answers: the run looks by itself whether it is done.
+        Set-UdpStepText 'Setting up Mozilla Firefox'
+        $seen = @{ Text = ''; Waiting = $false; Looks = 0; Request = $null }
+        $answer = Request-UdpDecision -Context $context -Kind 'Info' -Title 'Make Firefox your default browser' -Body 'Steps' -Buttons @((New-UdpButton 'continue' 'Continue' -Primary)) -Until {
+            $seen.Text = (& $state).Message
+            $seen.Waiting = (& $state).Waiting
+            $seen.Request = $context.Sync.Request
+            $seen.Looks++
+            $seen.Looks -eq 2
+        }
+        Assert-Udp ($answer -eq 'done' -and $seen.Looks -eq 2 -and $seen.Request.Title -like 'Make Firefox*' -and $null -eq $context.Sync.Request) 'A question can answer itself as soon as it is done'
+        Assert-Udp ($seen.Text -eq 'Waiting for you: Make Firefox your default browser' -and $seen.Waiting -and (& $state).Message -eq 'Setting up Mozilla Firefox' -and -not (& $state).Waiting) 'Meanwhile the step says that it waits for you'
+
+        function Wait-UdpSeconds { param([double]$Seconds) }
+        function Get-UdpWingetPath { return 'winget.exe' }
+        function Invoke-UdpProcess { param($FilePath, $ArgumentList, $Label, $Activity) $seen.Text = (& $state).Message; return 0 }
+        [void](Install-UdpWingetPackage -Context $context -Id 'Mozilla.Firefox' -Label 'Mozilla Firefox')
+        Assert-Udp ($seen.Text -eq 'Installing Mozilla Firefox') 'and while it installs something, what that is'
     }
 
     Test-UdpGroup 'Runs' 'Steps that fail, and runs that are cut off' {
@@ -577,7 +778,10 @@ try {
             (& $app 'HKLM64\ProjectProRetail - fr-fr' 'Microsoft Project - fr-fr'), (& $app 'HKLM64\ProPlus2021Volume - en-us' 'Microsoft Office LTSC 2021 - en-us'),
             (& $app 'Store\Vendor.App_abc123' 'Vendor App'), (& $app 'HKLM64\Player' 'Player' @{ winget = 'Test.Player' }), (& $app 'HKLM64\Asked' 'Never asked' @{ winget = $null }),
             (& $app 'HKLM64\Site' 'With a website' @{ site = 'https://example.com/app' }), (& $app 'HKLM64\Bad' 'With a bad address' @{ site = 'file:///C:/Windows/System32/calc.exe' }),
-            (& $app 'HKLM64\Steam App 244210' 'Some game' @{ site = 'http://help.example.com' }), (& $app 'HKLM32\Twice' 'player')
+            (& $app 'HKLM64\Steam App 244210' 'Some game' @{ site = 'http://help.example.com' }), (& $app 'HKLM32\Twice' 'player'),
+            (& $app 'Store\Microsoft.Windows.DevHome_8wekyb3d8bbwe' 'Vendor App' @{ version = '0.0.0.0' }), (& $app 'Store\Twin.One_abc123' 'Twin'), (& $app 'Store\Twin.Two_abc123' 'Twin'),
+            (& $app 'Store\Microsoft.WidgetsPlatformRuntime_8wekyb3d8bbwe' 'Widgets Platform Runtime'), (& $app 'Store\MicrosoftWindows.Client.WebExperience_cw5n1h2txyewy' 'Windows Web Experience Pack'),
+            (& $app 'Store\Microsoft.MicrosoftSolitaireCollection_8wekyb3d8bbwe' 'Solitaire & Casual Games')
         )
         Save-UdpAppList -List @{ Installed = $installed; Removed = $removed }
         # Whether Office or WebView2 is on the PC that runs this must not matter.
@@ -593,9 +797,18 @@ try {
         Assert-Udp ((& $item 'Microsoft Office LTSC 2021').Way.Method -eq 'page') 'A volume edition of Office is left to the company that owns its license'
         Assert-Udp ((& $way 'Vendor App') -eq 'store:' -and (& $item 'Vendor App').Way.Family -eq 'Vendor.App_abc123' -and (& $way 'Never asked') -eq 'winget:') 'What is not known yet is looked up when the app is put back'
         Assert-Udp ((& $way 'Player') -eq 'winget:Test.Player' -and (& $item 'Player').Ids.Count -eq 2) 'Two entries with the same name are one line'
+        $twins = @($items | Where-Object { $_.Name -eq 'Twin' })
+        Assert-Udp ((@($twins | ForEach-Object { $_.Way.Family } | Sort-Object) -join ',') -eq 'Twin.One_abc123,Twin.Two_abc123' -and @($items | Where-Object { $_.Name -eq 'Vendor App' }).Count -eq 1) 'Two Store apps with the same name stay two, and the empty package Windows keeps for a discontinued app is none'
+        $widgets = & $item 'Widgets'
+        Assert-Udp ($widgets.Ids.Count -eq 2 -and $widgets.Way.Id -eq '9MSSGKG348SP' -and ($widgets.Way.Also -join ',') -eq '9N3RK8ZV2ZR8,9PC1H9VN18CM' -and -not (& $item 'Widgets Platform Runtime')) 'The widgets are one line, and all their parts come back'
+        Assert-Udp ((& $item 'Solitaire & Casual Games').Way.Method -eq 'page' -and (& $item 'Solitaire & Casual Games').Way.Page -eq 'ms-windows-store://pdp/?ProductId=9WZDNCRFHWD2') 'An app that winget may not install comes from its page in the Store'
         Assert-Udp ((& $item 'With a website').Way.Page -eq 'https://example.com/app' -and (& $item 'With a website').Way.Method -eq 'page' -and (& $item 'With a bad address').Way.Page -eq '' -and (& $item 'Some game').Way.Page -eq 'steam://install/244210') 'For the others UDP only opens a website or Steam, never a file'
         $shown = @($items | Where-Object { $_.Known } | ForEach-Object { $_.Name })
         Assert-Udp ($shown -contains 'Calculator' -and $shown -contains 'Microsoft Edge WebView2 Runtime' -and $shown -notcontains 'Microsoft 365' -and $shown -notcontains 'OneNote' -and $shown -notcontains 'Microsoft Edge' -and $shown -notcontains 'Microsoft Store' -and $shown -notcontains 'Windows App') 'Common apps are offered too, but not the ones that are installed or on the list already'
+
+        Save-UdpAppList -List @{ Installed = $installed + (& $app 'Store\MicrosoftWindows.Client.WebExperience_cw5n1h2txyewy' 'Windows Web Experience Pack'); Removed = @($removed | Where-Object { $_.name -eq 'Widgets Platform Runtime' }) }
+        $part = @(Get-UdpPutBackItems -Context $context | Where-Object { -not $_.Known })
+        Assert-Udp ($part.Count -eq 1 -and $part[0].Text -like '*A part of the widgets*' -and $part[0].Way.Family -eq 'Microsoft.WidgetsPlatformRuntime_8wekyb3d8bbwe') 'A single part of the widgets says what it is'
 
         Save-UdpAppList -List @{ Installed = $installed + (& $app 'HKLM64\OneNoteFreeRetail - en-us' 'Microsoft OneNote - en-us'); Removed = $removed }
         Assert-Udp (@(Get-UdpPutBackItems -Context $context | Where-Object { $_.Name -like '*OneNote*' -and $_.Name -notlike '*365*' }).Count -eq 0) 'Once today''s OneNote is installed, the old one is no longer on the list'
@@ -614,7 +827,7 @@ try {
 
     Test-UdpGroup 'Apps' 'Putting apps back when something goes wrong' {
         $context = New-UdpTestContext
-        $seen = @{ Runs = @(); Codes = @{}; Programs = @(); Do = $null; Catalog = @{ 'Vendor.App_abc123' = '9VENDORAPP12' }; Text = $null }
+        $seen = @{ Runs = @(); Codes = @{}; Programs = @(); Apps = @('Microsoft.WindowsStore_8wekyb3d8bbwe', 'Vendor.App_abc123'); Do = $null; Catalog = @{ 'Vendor.App_abc123' = '9VENDORAPP12' }; Text = $null }
         function Get-UdpWingetPath { return 'winget.exe' }
         function Invoke-UdpProcess {
             param($FilePath, $ArgumentList, $WorkingDirectory, $Label, $Activity, $Lines, $QuietSeconds)
@@ -633,12 +846,12 @@ try {
         }
         function Get-UdpProcessText { param($FilePath, $ArgumentList, $TimeoutSeconds) $seen.Runs += "ask $($ArgumentList -join ' ')"; return $seen.Text }
         function Get-UdpInstalledPrograms { $seen.Programs }
-        function Get-UdpInstalledStoreApps { [pscustomobject]@{ id = 'Store\Microsoft.WindowsStore_8wekyb3d8bbwe'; name = 'Store'; version = '1'; publisher = ''; package = 'Microsoft.WindowsStore' } }
+        function Get-UdpInstalledStoreApps { foreach ($family in $seen.Apps) { [pscustomobject]@{ id = "Store\$family"; name = $family; version = '1'; publisher = ''; package = ($family -replace '_[^_]+$', '') } } }
         $item = {
             param($Name, $Method, $Id = '', $Extra = @{})
             $way = @{ Method = $Method; Id = $Id; Languages = @(); Family = ''; Publisher = ''; Page = ''; PageLabel = '' }
             foreach ($key in $Extra.Keys) { $way[$key] = $Extra[$key] }
-            [pscustomobject]@{ Key = "Key $Name"; Ids = @("HKLM64\$Name"); Name = $Name; Label = $Name; Text = ''; After = ''; Way = $way; Known = $false }
+            [pscustomobject]@{ Key = "Key $Name"; Ids = @("HKLM64\$Name"); Name = $Name; Label = $Name; Text = ''; After = ''; Way = $way; Known = $false; Entry = $null; App = [pscustomobject]@{ id = "HKLM64\$Name"; name = $Name } }
         }
         $list = { param([string[]]$Names) Save-UdpAppList -List @{ Installed = @(); Removed = @($Names | ForEach-Object { [pscustomobject]@{ id = "HKLM64\$_"; name = $_; removed = '2026-12-21T20:15:00'; by = ''; winget = '' } }) } }
         $left = { (@((Read-UdpAppList).Removed) | ForEach-Object { $_.name }) -join ',' }
@@ -649,6 +862,26 @@ try {
         Assert-Udp ((($results | ForEach-Object { $_.Status }) -join ',') -eq 'Success,Failed,Success' -and (& $left) -eq 'Two') 'One app that fails does not stop the others, and only that one stays on the list'
         Assert-Udp ($results[1].Message -eq 'Windows is installing something else. Try again in a few minutes.' -and $context.Sync.StepStates['Key Two'].Status -eq 'Failed') "The reason is said in plain words ($($results[1].Message))"
         Assert-Udp (@($seen.Runs | Where-Object { $_ -like 'winget.exe install --id 9VENDORAPP12 --exact --source msstore *' }).Count -eq 1 -and @($seen.Runs | Where-Object { $_ -like 'winget.exe install --id Test.One --exact --source winget *' }).Count -eq 1) 'Store apps come from the Store, under the ID its catalogue gives for them'
+
+        # winget's word is not enough: UDP looks whether the app is there.
+        $seen.Apps = @('Microsoft.WindowsStore_8wekyb3d8bbwe')
+        & $list 'Ghost'
+        $results = @(Invoke-UdpPutBack -Context $context -Items @((& $item 'Ghost' 'store' '9GHOST' @{ Family = 'Vendor.App_abc123' })))
+        Assert-Udp ($results[0].Status -eq 'Partial' -and $results[0].Message -like '*Windows does not list it*' -and (& $left) -eq 'Ghost') 'An app that winget reports as installed, but that is not there, stays on the list'
+        $seen.Codes['9LOCKED'] = -1978335212
+        $results = @(Invoke-UdpPutBack -Context $context -Items @((& $item 'Locked' 'store' '9LOCKED')))
+        Assert-Udp ($results[0].Status -eq 'Failed' -and $results[0].Message -like '*page in the Microsoft Store*') 'An app that only the Store itself may install is not called gone'
+
+        $widgets = & $item 'Widgets' 'store' '9MAIN' @{ Also = @('9PARTONE', '9PARTTWO') }
+        $widgets.Entry = [pscustomobject]@{ packages = @('Test.Widgets'); offBy = @([pscustomobject]@{ key = 'HKLM:\SOFTWARE\Policies\Test'; name = 'AllowWidgets'; value = 0 }) }
+        $seen.Apps = @('Microsoft.WindowsStore_8wekyb3d8bbwe', 'Test.Widgets_x')
+        $seen.Runs = @()
+        $results = @(Invoke-UdpPutBack -Context $context -Items @($widgets))
+        Assert-Udp ($results[0].Status -eq 'Success' -and @($seen.Runs | Where-Object { $_ -match '9MAIN|9PARTONE|9PARTTWO' }).Count -eq 3) 'All parts of an app are installed'
+        function Get-ItemProperty { param($Path, $Name, $LiteralPath, $ErrorAction) if ($Path -eq 'HKLM:\SOFTWARE\Policies\Test') { return [pscustomobject]@{ AllowWidgets = 0 } } Microsoft.PowerShell.Management\Get-ItemProperty @PSBoundParameters }
+        $results = @(Invoke-UdpPutBack -Context $context -Items @($widgets))
+        Assert-Udp ($results[0].Status -eq 'Partial' -and $results[0].Message -like 'It is back, but a Windows setting keeps it switched off.*') 'An app that is back but switched off by a setting is not called fine'
+        Remove-Item -Path function:Get-ItemProperty
 
         $results = @(Invoke-UdpPutBack -Context $context -Items @((& $item 'Gone' 'store' '' @{ Family = 'Old.App_x' }), (& $item 'Offline' 'store' '' @{ Family = 'Offline.App_x' })))
         Assert-Udp ($results[0].Message -eq 'The Microsoft Store does not offer it any more.' -and $results[1].Status -eq 'Failed' -and $results[1].Message -like '*could not be asked*no connection*') 'An app the Store no longer has, and a Store that does not answer, are two different messages'
@@ -725,8 +958,94 @@ try {
         $lines.Clear()
         $code = Invoke-UdpProcess -FilePath $powershell -ArgumentList '-NoProfile', '-Command', "'one'; 'two'; exit 4" -Label 'Test tool' -Lines $lines
         Assert-Udp ($code -eq 4 -and ($lines -join ',') -eq 'one,two') 'The exit code and the lines of a hidden tool arrive complete'
+        $context.Sync.Guide = [pscustomobject]@{ Id = 'g'; Title = 'Test tool'; Body = '' }
         $result = Get-UdpTestError { Invoke-UdpInteractiveProcess -FilePath (Join-Path $context.WorkDir 'missing.exe') -Label 'Test tool' }
         Assert-Udp ($result.Message -ne '') 'A tool whose file is gone fails with a message'
+        [void](Invoke-UdpInteractiveProcess -FilePath $wscript -ArgumentList '//B', $quit -Label 'Test tool')
+        Assert-Udp ($null -eq $context.Sync.Guide) 'The instructions of a tool go when it is closed'
+    }
+
+    Test-UdpGroup 'Tools' 'Choosing the default browser' {
+        $context = New-UdpTestContext
+        $firefox = Get-UdpBrowserConfig -Context $context -BrowserId 'firefox'
+        $seen = @{ Machine = $true; Current = ''; Opened = @(); Asked = $null; Then = '' }
+        function Get-UdpBrowserAssociations { param($Browser) return [pscustomobject]@{ ApplicationName = 'Firefox'; Associations = @([pscustomobject]@{ Identifier = 'https'; ProgId = 'FirefoxURL-1A2B' }) } }
+        function Get-ItemProperty {
+            param($Path, $Name, $LiteralPath, $ErrorAction)
+            if ($Path -like '*\RegisteredApplications') {
+                if (($Path -like 'HKLM:*') -ne $seen.Machine) { return $null }
+                return [pscustomobject]@{ 'Paint' = 'SOFTWARE\Paint\Capabilities'; 'Firefox-1A 2B' = 'Software\Clients\StartMenuInternet\Firefox-1A 2B\Capabilities'; PSPath = $Path }
+            }
+            if ($Path -like '*\https\UserChoice' -and $seen.Current) { return [pscustomobject]@{ ProgId = $seen.Current } }
+        }
+        $page = Get-UdpDefaultAppsPage -Context $context -Browser $firefox
+        Assert-Udp ($page.Name -eq 'Firefox' -and $page.Uri -eq 'ms-settings:defaultapps?registeredAppMachine=Firefox-1A%202B') 'Settings opens on the browser''s own page, under the name it has there'
+        $seen.Machine = $false
+        Assert-Udp ((Get-UdpDefaultAppsPage -Context $context -Browser $firefox).Uri -like '*?registeredAppUser=Firefox-1A%202B') 'also when it is installed for one user only'
+        $steps = Get-UdpDefaultBrowserBriefing -Page $page
+        $context.System.Build = 19045
+        $old = Get-UdpDefaultAppsPage -Context $context -Browser $firefox
+        $oldSteps = Get-UdpDefaultBrowserBriefing -Page $old -Windows11 $false
+        Assert-Udp (-not $old.Direct -and $old.Uri -eq 'ms-settings:defaultapps' -and $oldSteps -like '*Under "Web browser"*' -and $steps -like '*1. Click the button "Set default"*' -and "$steps$oldSteps" -notlike '*Mozilla*') 'The steps fit the version of Windows, and call the browser what Windows calls it'
+        $context.System.Build = 26200
+
+        function Test-UdpBrowserInstalled { param($Browser) return $true }
+        function Start-Process { param($FilePath) $seen.Opened += $FilePath }
+        # Then: the browser you choose in Settings.
+        function Request-UdpDecision {
+            param($Context, $Kind, $Title, $Body, $Buttons, [switch]$Beside, $Until)
+            $seen.Asked += "$Title|$Beside|$($seen.Opened.Count)"
+            if (-not $Beside) { return $seen.First }
+            $early = & $Until
+            $seen.Current = $seen.Then
+            $seen.Noticed = -not $early -and (& $Until)
+            return 'done'
+        }
+        $seen.Asked = @()
+        $seen.First = 'open'
+        $seen.Current = 'MSEdgeHTM'
+        $seen.Then = 'FirefoxURL-1A2B'
+        $result = Invoke-UdpBrowser -Context $context -Options @{ Browser = 'firefox'; Extensions = $false }
+        Assert-Udp (($seen.Asked -join ', ') -eq 'Make Firefox your default browser|False|0, Make Firefox your default browser|True|1') 'The steps are shown in UDP''s own window first, then next to Settings'
+        Assert-Udp ($seen.Noticed -and $context.Sync.BringToFront -and $result.Message -like '*Firefox is your default browser.*') 'UDP notices the new default browser by itself and comes back in front'
+        $result = Invoke-UdpBrowser -Context $context -Options @{ Browser = 'firefox'; Extensions = $false }
+        Assert-Udp ($seen.Opened.Count -eq 1) 'Nothing is asked when the browser is the default already'
+        $seen.Current = 'MSEdgeHTM'
+        $seen.Then = 'MSEdgeHTM'
+        $result = Invoke-UdpBrowser -Context $context -Options @{ Browser = 'firefox'; Extensions = $false }
+        Assert-Udp ($result.Message -like '*Firefox is not your default browser yet*') 'If it is still another one, the result says so'
+        $seen.First = 'skip'
+        $opened = $seen.Opened.Count
+        $result = Invoke-UdpBrowser -Context $context -Options @{ Browser = 'firefox'; Extensions = $false }
+        Assert-Udp ($seen.Opened.Count -eq $opened -and $result.Status -eq 'Success' -and $result.Message -like '*Firefox is not your default browser yet*') '"Not now" opens nothing'
+    }
+
+    Test-UdpGroup 'Tools' 'Your own settings file for ShutUp10++' {
+        $context = New-UdpTestContext
+        $file = Join-Path $context.WorkDir 'my settings.cfg'
+        [System.IO.File]::WriteAllText($file, "# O&O ShutUp10++`r`nP001`t+`t# Disable sharing`r`nP002`t-`r`nW012`t+`r`n")
+        $other = Join-Path $context.WorkDir 'other.cfg'
+        [System.IO.File]::WriteAllText($other, 'color = blue')
+        $info = Read-UdpShutUp10Config -Path $file
+        Assert-Udp ($info.Settings -eq 3 -and $info.On -eq 2 -and $info.Problem -eq '') 'UDP reads how many settings are in it'
+        $result = Get-UdpTestError { Save-UdpShutUp10Config -Context $context -Path $other }
+        Assert-Udp ($result.Message -like 'This is not a settings file of ShutUp10++.*' -and -not (Test-Path -LiteralPath (Get-UdpShutUp10ChosenPath -Context $context))) 'Another file is refused, with a reason'
+        Assert-Udp ((Read-UdpShutUp10Config -Path $context.WorkDir).Problem -ne '' -and (Read-UdpShutUp10Config -Path (Join-Path $context.WorkDir 'none.cfg')).Problem -ne '') 'also a folder, or a file that is gone'
+        Save-UdpShutUp10Config -Context $context -Path $file
+        Remove-Item -LiteralPath $file
+        $kept = Get-UdpShutUp10ConfigPath -Context $context
+        Assert-Udp ($kept -like "$env:ProgramData\UDP\*" -and (Read-UdpShutUp10Config -Path $kept).Settings -eq 3) 'UDP keeps a copy, so it is there next time'
+
+        $seen = @{ Arguments = @() }
+        function Get-UdpPortableTool { param($Context, $ToolId, $ExeName) return 'OOSU10.exe' }
+        function Invoke-UdpProcess { param($FilePath, $ArgumentList, $Label) $seen.Arguments = $ArgumentList; return 0 }
+        $result = Invoke-UdpShutUp10 -Context $context -Options @{ Mode = 'Silent' }
+        Assert-Udp ($result.Status -eq 'Success' -and ($seen.Arguments -join '|') -eq "$kept|/quiet" -and $result.Message -like '*3 settings*') 'and ShutUp10++ gets that copy'
+        [System.IO.File]::WriteAllText($kept, 'damaged')
+        $seen.Arguments = @()
+        Assert-Udp ((Invoke-UdpShutUp10 -Context $context -Options @{ Mode = 'Silent' }).Status -eq 'Skipped' -and $seen.Arguments.Count -eq 0) 'A file that got damaged is not handed over'
+        Remove-Item -LiteralPath $kept
+        Assert-Udp ((Invoke-UdpShutUp10 -Context $context -Options @{ Mode = 'Silent' }).Message -like 'No settings file was chosen*') 'Without a file, the result says so in plain words'
     }
 
     # ------------------------------------------------------------------ window
@@ -821,6 +1140,8 @@ try {
             [void]$shell.BeginInvoke()
             $answer = Request-UdpDecision -Context $context -Kind 'Briefing' -Title 'Next tool' -Body 'Text' -Buttons @((New-UdpButton 'launch' 'Open' -Primary))
             Assert-Udp ($answer -eq 'launch') 'A second click on one question never answers the next one'
+            Assert-Udp ($context.Sync.Guide.Title -eq 'Next tool') 'The guide of a tool that is opened stays'
+            $context.Sync.Guide = $null
 
             $context.Sync.Results = @([pscustomobject]@{ Id = 'bcu'; Name = 'BCU'; Status = 'Partial'; Message = 'one thing is missing' })
             $context.Sync.Finished = $true
@@ -833,6 +1154,224 @@ try {
             $small.MinHeight = 600
             Set-UdpWindowFit -Window $small -Area ([pscustomobject]@{ Width = 1280; Height = 560 })
             Assert-Udp ($small.Height -eq 560 -and $small.Width -eq 1000) 'The window never gets larger than the screen'
+        }
+
+        Test-UdpGroup 'Window' 'The instructions stay while you work' {
+            $press = { param($Button) $Button.RaiseEvent((New-Object System.Windows.RoutedEventArgs([System.Windows.Controls.Primitives.ButtonBase]::ClickEvent))) }
+            # Builds the real window but keeps it off the screen.
+            function Show-UdpGuideWindow { param($Guide) [void](New-UdpGuideWindow -Guide $Guide) }
+            $context = New-UdpTestContext
+            [void](Initialize-UdpWizard -Context $context)
+            $w = $script:Wizard
+            $w.Running = $true
+            $box = Get-UdpPageControl 'run' 'GuideBox'
+            $sync = $context.Sync
+
+            $sync.Request = [pscustomobject]@{ Id = 'r1'; Kind = 'Briefing'; Title = 'Autoruns'; Body = (Get-UdpAutorunsBriefing); Buttons = @((New-UdpButton 'launch' 'Open Autoruns' -Primary), (New-UdpButton 'skip' 'Skip')); Choices = @(); FileFilter = ''; Beside = $false }
+            Update-UdpFromSync
+            $inside = $w.Controls.Overlay.Visibility -eq 'Visible' -and -not $script:UdpGuide
+            & $press $w.Controls.OverlayButtons.Children[1]
+            # What the run does with that answer (Request-UdpDecision).
+            $sync.Guide = [pscustomobject]@{ Id = 'r1'; Title = 'Autoruns'; Body = $sync.Request.Body }
+            $sync.Request = $null
+            Update-UdpFromSync
+            $lines = $script:UdpGuide.Controls.BodyPanel.Children.Count
+            Assert-Udp ($inside -and $sync.Response -eq 'launch' -and $w.Controls.Overlay.Visibility -eq 'Collapsed' -and $lines -gt 20 -and $script:UdpGuide.Window.Topmost) 'When the tool opens, its instructions move into a window in front of it'
+            Assert-Udp ($box.Visibility -eq 'Visible' -and (Get-UdpPageControl 'run' 'GuideBoxText').Text -like 'Autoruns has a window of its own*') 'and UDP''s own window says so'
+            $script:UdpGuide.Controls.FrontCheck.IsChecked = $false
+            $behind = -not $script:UdpGuide.Window.Topmost
+            $script:UdpGuide.Window.Close()
+            Update-UdpFromSync
+            $closed = -not $script:UdpGuide -and $w.Controls.Overlay.Visibility -eq 'Collapsed'
+            & $press (Get-UdpPageControl 'run' 'GuideButton')
+            Assert-Udp ($behind -and $closed -and $script:UdpGuide.Guide.Title -eq 'Autoruns') 'You can put it behind the tool or close it, and open it again'
+            $sync.Guide = $null
+            Update-UdpFromSync
+            Assert-Udp (-not $script:UdpGuide -and $box.Visibility -eq 'Collapsed') 'It goes together with the tool'
+
+            $question = { param($Id) [pscustomobject]@{ Id = $Id; Kind = 'Info'; Title = 'Make Firefox your default browser'; Body = '1. Click the button.'; Buttons = @((New-UdpButton 'continue' 'Continue' -Primary)); Choices = @(); FileFilter = ''; Beside = $true } }
+            $sync.Response = $null
+            $sync.Request = & $question 'q1'
+            Update-UdpFromSync
+            $beside = $script:UdpGuide -and $w.Controls.Overlay.Visibility -eq 'Collapsed'
+            & $press $script:UdpGuide.Controls.ButtonPanel.Children[0]
+            Assert-Udp ($beside -and $sync.Response -eq 'continue' -and -not $script:UdpGuide) 'Steps you do in Settings are shown the same way, with their button'
+            $sync.Request = & $question 'q2'
+            Update-UdpFromSync
+            $sync.Response = $null
+            $script:UdpGuide.Window.Close()
+            Update-UdpFromSync
+            Assert-Udp ($w.Controls.Overlay.Visibility -eq 'Visible' -and $w.Controls.OverlayButtons.Children.Count -eq 1 -and $null -eq $sync.Response) 'Closing such a window answers nothing: the question goes on in UDP''s own window'
+            & $press $w.Controls.OverlayButtons.Children[0]
+            Assert-Udp ($sync.Response -eq 'continue') 'and can be answered there'
+            $sync.Request = $null
+            Update-UdpFromSync
+            Assert-Udp ((Get-UdpGuideWidth -ScreenWidth 1024) -eq 340 -and (Get-UdpGuideWidth -ScreenWidth 2560) -eq 480) 'The window leaves room for the tool on every screen'
+            $area = New-Object System.Windows.Rect(0, 20, 1920, 1040)
+            Assert-Udp ((Get-UdpGuideTop -Area $area -Height 340) -eq 370 -and (Get-UdpGuideTop -Area $area -Height 1040) -eq 20) 'It is at eye level, not in the corner'
+
+            $sync.Request = & $question 'q3'
+            Update-UdpFromSync
+            Start-UdpGuideBlink
+            $c = $script:UdpGuide.Controls
+            Assert-Udp ($c.TitleText.Text -eq 'Make Firefox your default browser' -and $c.Frame.BorderBrush.HasAnimatedProperties -eq [System.Windows.SystemParameters]::ClientAreaAnimation) 'Its frame blinks when it appears'
+            # The run has seen by itself that it is done, while the question was in UDP's own window.
+            $script:UdpGuide.Window.Close()
+            $open = $w.Controls.Overlay.Visibility
+            $sync.Request = $null
+            Update-UdpFromSync
+            Assert-Udp ($open -eq 'Visible' -and $w.Controls.Overlay.Visibility -eq 'Collapsed') 'A question that answers itself closes by itself'
+        }
+
+        Test-UdpGroup 'Window' 'The line under a running step' {
+            $context = New-UdpTestContext
+            [void](Initialize-UdpWizard -Context $context)
+            $row = New-UdpStepRow -Id 'browser' -Name 'Alternative browser'
+            $color = { param($Name) [System.Windows.Application]::Current.FindResource($Name).Color }
+            $state = { $context.Sync.StepStates['browser'] }
+
+            $context.CurrentStepId = 'browser'
+            Set-UdpStepText 'Installing Mozilla Firefox'
+            Update-UdpStepRow -Row $row -State (& $state)
+            Assert-Udp ($row.Message.Text -eq 'Installing Mozilla Firefox' -and $row.Message.Foreground.Color -eq (& $color 'MutedBrush')) 'It says in grey what the step is doing'
+            (& $state).Since = (Get-Date).AddSeconds(-125)
+            Update-UdpStepRow -Row $row -State (& $state)
+            Assert-Udp ($row.Message.Text -match '^Installing Mozilla Firefox \(2:0[5-9]\)$') 'When it takes longer, a clock shows that it goes on'
+            Set-UdpStepText 'Waiting for you: Make Firefox your default browser' -Waiting
+            (& $state).Since = (Get-Date).AddSeconds(-125)
+            Update-UdpStepRow -Row $row -State (& $state)
+            Assert-Udp ($row.Message.Text -eq 'Waiting for you: Make Firefox your default browser' -and $row.Message.Foreground.Color -eq (& $color 'AccentBrush')) 'When it is your turn, it is blue'
+            Set-UdpStepState -Context $context -Id 'browser' -Status 'Success' -Message 'Mozilla Firefox installed.'
+            (& $state).Since = (Get-Date).AddSeconds(-125)
+            Update-UdpStepRow -Row $row -State (& $state)
+            Assert-Udp ($row.Message.Text -eq 'Mozilla Firefox installed.' -and $row.Message.Foreground.Color -eq (& $color 'MutedBrush')) 'At the end it says how the step went'
+        }
+
+        Test-UdpGroup 'Window' 'The first page, ShutUp10++''s page and "Restore this PC"' {
+            $press = { param($Button) $Button.RaiseEvent((New-Object System.Windows.RoutedEventArgs([System.Windows.Controls.Primitives.ButtonBase]::ClickEvent))) }
+            $seen = @{ Opened = @(); Jobs = @(); Consent = $false; Asked = 0 }
+            function Start-Process { param($FilePath, $ArgumentList) $seen.Opened += "$FilePath $ArgumentList" }
+            function Start-UdpBackground { param($Context, $Function, $Parameters) $seen.Jobs += "$Function $($Parameters.Point.Number)".Trim(); return @{ Shared = @{ Done = $false; Result = $null; Error = $null }; Handle = @{ IsCompleted = $true }; Shell = (New-Object System.IO.MemoryStream); Runspace = (New-Object System.IO.MemoryStream) } }
+            function Request-UdpRestoreConsent { param($Point) $seen.Asked++; return $seen.Consent }
+            $context = New-UdpTestContext
+            [System.IO.File]::WriteAllText($context.LogFile, 'log')
+            [void](Initialize-UdpWizard -Context $context)
+            $w = $script:Wizard
+
+            & $press (Get-UdpPageControl 'welcome' 'OpenLogsButton')
+            & $press $w.Window.FindName('LogsButton')
+            Assert-Udp ($seen.Opened.Count -eq 2 -and $seen.Opened[0] -eq "explorer.exe /select,`"$($context.LogFile)`"") 'The logs folder opens from the first page and from the side bar'
+            Assert-Udp ((Get-UdpPageControl 'welcome' 'StartCommandText').Text -eq 'irm https://hamiddidnoteat.github.io/udp | iex') 'The first page shows the command to come back with'
+
+            $text = Get-UdpPageControl 'welcome' 'RestoreText'
+            $new = [pscustomobject]@{ Number = 9; Name = 'UDP (Ultimate Debloat Pack) 2026-12-27 15:30'; Date = [datetime]'2026-12-27T15:30:31'; Own = $true }
+            $old = [pscustomobject]@{ Number = 4; Name = 'UDP (Ultimate Debloat Pack) 2026-12-20 10:00'; Date = [datetime]'2026-12-20T10:00:00'; Own = $true }
+            $windows = [pscustomobject]@{ Number = 12; Name = 'Windows Update'; Date = [datetime]'2026-12-28T09:00:00'; Own = $false }
+            $context.Sync.RestorePoints = @($windows, $new, $old)
+            Update-UdpRestoreCard
+            $there = $text.Text
+            $context.Sync.RestorePoints = @()
+            Update-UdpRestoreCard
+            $noRun = $text.Visibility
+            $run = { param($Status) Save-UdpState -State @{ BrowserPolicies = @(); SystemPolicies = @(); LastRun = @{ date = '2026-12-27T15:30:00'; finished = $true; results = @(@{ id = 'restorepoint'; name = 'Restore point'; status = $Status }) } } }
+            & $run 'Failed'
+            Update-UdpRestoreCard
+            $neverMade = $text.Visibility
+            & $run 'Success'
+            Update-UdpRestoreCard
+            Assert-Udp ($there -like '*27 December 2026, 15:30.' -and $noRun -eq 'Collapsed' -and $neverMade -eq 'Collapsed' -and $text.Text -like 'Windows has deleted UDP''s restore point meanwhile*') 'It says whether UDP''s restore point still exists'
+            $context.Sync.RestoreOutcome = [pscustomobject]@{ Worked = $true; Date = $new.Date }
+            Update-UdpRestoreCard
+            Assert-Udp ($text.Text -like 'This PC was put back to how it was on 27 December 2026, 15:30.*') 'and after a restore, that it worked'
+
+            $context.Sync.WindowsUpdate = 'waiting'
+            Update-UdpWelcomeStatus
+            $warned = (Get-UdpPageControl 'welcome' 'PreflightWarningsText').Text
+            $context.Sync.WindowsUpdate = ''
+            Update-UdpWelcomeStatus
+            Assert-Udp ($warned -like '*"Update and restart"*' -and (Get-UdpPageControl 'welcome' 'PreflightWarningsText').Text -notlike '*Update and restart*') 'It asks to let Windows finish its updates first'
+
+            $look = { param($Points) $script:UdpRestore.Job.Shared.Result = $Points; $script:UdpRestore.Job.Shared.Done = $true; Update-UdpRestoreWindow }
+            $window = New-UdpRestoreWindow -Context $context
+            $r = $script:UdpRestore
+            $c = $r.Controls
+            $early = $c.RestoreButton.IsEnabled
+            & $look @($windows, $new, $old)
+            Assert-Udp (-not $early -and $c.RestoreButton.IsEnabled -and ((@($c.PointList.Children | ForEach-Object { $_.Tag.Number }) -join ',') -eq '9,4,12') -and (Get-UdpRestoreChoice).Number -eq 9) 'UDP''s own restore points come first, and the newest one is chosen'
+            Assert-Udp ($c.PointList.Children[2].Content.Text -like '*Windows Update (made after UDP''s changes*' -and $c.PointList.Children[0].Content.Text -notlike '*made after*' -and $c.RecoveryCard.Visibility -eq 'Collapsed') 'One that Windows made after the run is marked: it would undo nothing'
+            $c.PointList.Children[1].IsChecked = $true
+            & $press $c.RestoreButton
+            $refused = $seen.Asked -eq 1 -and $seen.Jobs.Count -eq 1
+            $seen.Consent = $true
+            & $press $c.RestoreButton
+            & $press $c.RestoreButton
+            Assert-Udp ($refused -and $seen.Jobs.Count -eq 2 -and $seen.Jobs[1] -eq 'Invoke-UdpSystemRestore 4' -and $r.Mode -eq 'restore') 'Nothing starts without a yes, and then only once'
+            $window.Close()
+            $r.Job.Shared.Result = New-UdpStepResult -Status Failed -Message 'Windows did not start the restore (code 0x80070422).'
+            $r.Job.Shared.Done = $true
+            Update-UdpRestoreWindow
+            Assert-Udp ($c.WarningText.Text -like '*0x80070422*Nothing was changed.*' -and $c.WindowsButton.Visibility -eq 'Visible' -and $c.RestoreButton.IsEnabled) 'If it fails, UDP says so and offers Windows'' own System Restore'
+            & $press $c.WindowsButton
+            Assert-Udp ($seen.Opened[-1] -like '*\rstrui.exe *') 'which its button opens'
+
+            # An update begins between the look and the click.
+            $jobs = $seen.Jobs.Count
+            & $press $c.RestoreButton
+            & $look (New-UdpStepResult -Status Skipped -Message 'Windows has just begun to install an update. Nothing was restored yet.')
+            Assert-Udp ($r.Mode -eq 'look' -and $seen.Jobs.Count -eq $jobs + 2 -and $seen.Jobs[-1] -eq 'Get-UdpRestorePoints' -and -not $c.RestoreButton.IsEnabled) 'When a Windows update has begun meanwhile, UDP looks again'
+            $changed = [pscustomobject]@{ Number = 9; Name = $new.Name; Date = $new.Date; Own = $true; Updated = $true }
+            & $look @($windows, $changed)
+            Assert-Udp ($c.RecoveryCard.Visibility -eq 'Visible' -and $c.RecoveryPointText.Text -like "*`"$($new.Name)`"*" -and $c.RestoreButton.Content -like 'Restart into the recovery menu*' -and $c.StatusText.Text -like 'Windows has just begun*') 'and shows the way through the recovery menu'
+            $c.PointList.Children[1].IsChecked = $true
+            $simple = $c.RecoveryCard.Visibility
+            $c.PointList.Children[0].IsChecked = $true
+            & $press $c.RestoreButton
+            Assert-Udp ($simple -eq 'Collapsed' -and $seen.Jobs[-1] -eq 'Restart-UdpToRecovery 9') 'only for the restore points that need it'
+            & $look (New-UdpStepResult -Status Failed -Message 'Windows cannot open its recovery menu on this PC (code 2). Nothing was changed.')
+            Assert-Udp ($c.WarningText.Text -eq 'Windows cannot open its recovery menu on this PC (code 2). Nothing was changed.' -and $c.WindowsButton.Visibility -eq 'Collapsed') 'If that fails, UDP does not offer the way that can end in a blue screen'
+            $window.Close()
+
+            $window = New-UdpRestoreWindow -Context $context
+            & $look @($windows)
+            $c = $script:UdpRestore.Controls
+            $none = -not (Get-UdpRestoreChoice) -and -not $c.RestoreButton.IsEnabled
+            $c.PointList.Children[0].IsChecked = $true
+            Assert-Udp ($none -and $c.RestoreButton.IsEnabled -and $c.WarningText.Text -like 'UDP''s own restore point is gone*') 'When only later ones are left, UDP says that they do not help and chooses none'
+            $window.Close()
+            $window = New-UdpRestoreWindow -Context $context
+            $script:UdpRestore.Job.Shared.Done = $true
+            Update-UdpRestoreWindow
+            Assert-Udp ($script:UdpRestore.Controls.WarningText.Text -like 'Windows has no restore point on this PC*' -and -not $script:UdpRestore.Controls.RestoreButton.IsEnabled) 'Without any restore point it says why, and there is nothing to click'
+            $window.Close()
+
+            # ShutUp10++'s page.
+            $fileBox = Get-UdpPageControl 'shutup10' 'FileBox'
+            $hidden = $fileBox.Visibility
+            (Get-UdpPageControl 'shutup10' 'ModeSilent').IsChecked = $true
+            Assert-Udp ($hidden -eq 'Collapsed' -and $fileBox.Visibility -eq 'Visible' -and (Get-UdpPageControl 'shutup10' 'FileText').Text -like 'No file chosen yet.*') 'Choosing "my exported settings" shows where to choose the file'
+            $file = Join-Path $context.WorkDir 'mine.cfg'
+            [System.IO.File]::WriteAllText($file, "P001`t+`r`nP002`t-`r`n")
+            Set-UdpShutUp10File -Path $file
+            Assert-Udp ((Get-UdpPageControl 'shutup10' 'FileText').Text -like 'Your settings file is ready: 2 settings, 1 of them switched on.*' -and (Test-UdpPageCanLeave -Page (Get-UdpPage -Id 'shutup10')) -and (Get-UdpWizardSelection).shutup10.Mode -eq 'Silent') 'The page says what is in it, and the run uses it'
+            & $press (Get-UdpPageControl 'shutup10' 'ForgetFileButton')
+            Assert-Udp ((Get-UdpPageControl 'shutup10' 'FileText').Text -like 'No file chosen yet.*' -and (Get-UdpPageControl 'shutup10' 'ForgetFileButton').Visibility -eq 'Collapsed') 'and it can be removed again'
+
+            # The report after the restart is the first window you see then.
+            $window = New-UdpReportWindow -Context $context -LastRun ((Get-UdpState).LastRun)
+            $script:UdpReport.Sampler = @{ Shared = @{ Count = 0; OwnPoints = -1 } }
+            Update-UdpReportWait
+            $unknown = $script:UdpReport.Controls.RestoreBox.Visibility
+            $script:UdpReport.Sampler.Shared.OwnPoints = 0
+            Update-UdpReportWait
+            Assert-Udp ($unknown -eq 'Collapsed' -and $script:UdpReport.Controls.RestoreBox.Visibility -eq 'Visible') 'The report after the restart warns when the restore point is gone, but not when Windows does not say'
+            $script:UdpReport.Sampler = $null
+            $window.Close()
+
+            $context.Sync.Results = @([pscustomobject]@{ Id = 'bcu'; Name = 'BCU'; Status = 'Success'; Message = 'done' })
+            $context.Sync.RestoreLost = $true
+            Show-UdpFinishPage
+            Assert-Udp ((Get-UdpPageControl 'finish' 'RestoreLostBox').Visibility -eq 'Visible') 'The last page warns when Windows has deleted the restore point already'
+            Remove-Item -LiteralPath (Get-UdpStatePath) -Force -ErrorAction SilentlyContinue
         }
 
         Test-UdpGroup 'Window' 'The window "Put apps back"' {
