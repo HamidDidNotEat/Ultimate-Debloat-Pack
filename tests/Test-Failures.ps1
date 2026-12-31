@@ -1423,6 +1423,16 @@ try {
             $window.Close()
 
             $context.Sync.Results = @([pscustomobject]@{ Id = 'bcu'; Name = 'BCU'; Status = 'Success'; Message = 'done' })
+            # Win11Debloat said 5: one app, the widgets in three parts, and an empty leftover.
+            $context.Sync.Uninstalled = 4
+            $context.Sync.UninstalledNames = @('Widgets', 'Sticky Notes', 'Widgets', 'Widgets')
+            $context.Sync.EmptyApps = @('Dev Home')
+            Show-UdpFinishPage
+            Assert-Udp ((Get-UdpPageControl 'finish' 'UninstalledText').Text -like '2 apps were uninstalled.*: Sticky Notes, Widgets (3 parts). Also removed: Dev Home, *nothing to put back.') 'The last page adds up with what Win11Debloat said'
+            $null = & {
+                function Get-UdpInstalledStoreApps { [pscustomobject]@{ package = 'Microsoft.Windows.DevHome'; name = 'Power Automate'; version = '0.0.0.0' }; [pscustomobject]@{ package = 'A.B'; name = 'B'; version = '1.0' } }
+                Assert-Udp ((@(Get-UdpEmptyApps) -join ',') -eq 'Dev Home') 'An empty leftover is called by its real name'
+            }
             $context.Sync.RestoreLost = $true
             Show-UdpFinishPage
             Assert-Udp ((Get-UdpPageControl 'finish' 'RestoreLostBox').Visibility -eq 'Visible') 'The last page warns when Windows has deleted the restore point already'

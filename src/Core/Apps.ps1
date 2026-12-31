@@ -107,6 +107,15 @@ function Select-UdpCountedApps {
     }
 }
 
+# The empty packages with version 0.0.0.0 that Windows keeps in the place of some discontinued apps. They
+# can be removed, but there is nothing to put back. Their own names can be wrong, so the name comes from
+# the package: Microsoft.Windows.DevHome is "Dev Home".
+function Get-UdpEmptyApps {
+    foreach ($app in @(Get-UdpInstalledStoreApps)) {
+        if ($app.version -eq '0.0.0.0') { ([string]$app.package -replace '^.*\.', '') -creplace '([a-z])([A-Z])', '$1 $2' }
+    }
+}
+
 # The name people know: the widgets, for example, are three packages with other names.
 function Get-UdpShownAppName {
     param([Parameter(Mandatory)][hashtable]$Context, [Parameter(Mandatory)]$App)

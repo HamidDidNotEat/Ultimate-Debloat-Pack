@@ -13,7 +13,7 @@ All notable changes to Ultimate Debloat Pack are listed here. The format follows
 ### Fixed
 
 - **Win11Debloat 2026.12.28:** UDP reads its new app list, so Copilot is handled as before and not offered as one of the apps to choose.
-- The last page counted the widgets as three apps, the first page as one. Now both count them as one.
+- **UDP's last page did not match what Win11Debloat had said,** because Win11Debloat counts every part of the widgets and also empty leftovers such as Dev Home. The last page now names them, so the numbers add up, and it counts like the first page.
 - The report counted empty leftovers of discontinued apps, such as Dev Home, as installed apps.
 
 ## [0.1.20] - 2026-12-28
