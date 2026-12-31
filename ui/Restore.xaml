@@ -56,7 +56,7 @@
                         <TextBlock Style="{StaticResource Body}" Text="Windows has updated itself since that moment, or is doing it right now. Microsoft says to use the recovery menu then: started from inside Windows, such a restore can end in a blue screen."/>
                         <TextBlock Style="{StaticResource Body}" FontWeight="SemiBold" Text="UDP cannot be open in that menu, so take a photo of these steps first:"/>
                         <TextBlock Style="{StaticResource Body}" Margin="0,0,0,1" Text="1. Click the button at the bottom right. This PC restarts into a blue menu, in the language of Windows."/>
-                        <TextBlock Style="{StaticResource Body}" Margin="0,0,0,1" Text="2. Choose Troubleshoot > Advanced options > System Restore."/>
+                        <TextBlock Style="{StaticResource Body}" Margin="0,0,0,1" Text="2. If it asks for your keyboard first, choose it. Then: Troubleshoot > Advanced options > System Restore."/>
                         <TextBlock Style="{StaticResource Body}" Margin="0,0,0,1" Text="3. If it asks for a recovery key, you find it at aka.ms/myrecoverykey, for example on your phone."/>
                         <TextBlock x:Name="RecoveryPointText" Style="{StaticResource Body}"/>
                         <TextBlock Style="{StaticResource Body}" Margin="0" Text="Changed your mind? Choose Continue in the blue menu. Windows then starts as usual, and nothing has changed."/>

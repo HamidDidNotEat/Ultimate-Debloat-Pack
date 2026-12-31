@@ -391,7 +391,14 @@ try {
     Test-UdpGroup 'Runs' 'The restore point, and going back to it' {
         $context = New-UdpTestContext
         $seen = @{ Runs = @(); Points = @(); Code = 0; Started = @(); Task = $true; Boot = (Get-Date).AddDays(-1); Last = 1; Exit = 0; Update = [datetime]::MinValue }
-        function Invoke-UdpProcess { param($FilePath, $ArgumentList, $Label) $seen.Runs += "$(Split-Path -Leaf $FilePath) $($ArgumentList -join ' ')"; return $seen.Exit }
+        # Exits: the exit codes of the next programs, then Exit.
+        function Invoke-UdpProcess {
+            param($FilePath, $ArgumentList, $Label)
+            $seen.Runs += "$(Split-Path -Leaf $FilePath) $($ArgumentList -join ' ')"
+            if ($seen.Exits.Count -eq 0) { return $seen.Exit }
+            $code, $seen.Exits = $seen.Exits
+            return $code
+        }
         function Get-UdpLastWindowsUpdate { return $seen.Update }
         function Invoke-CimMethod { param($Namespace, $ClassName, $MethodName, $Arguments, $ErrorAction) $seen.Runs += "$ClassName.$MethodName $($Arguments.SequenceNumber)"; if ($MethodName -eq 'Restore') { return @{ ReturnValue = $seen.Code } } return @{ ReturnValue = $seen.Last } }
         function Get-CimInstance { param($ClassName, $ErrorAction) return @{ LastBootUpTime = $seen.Boot } }
@@ -474,14 +481,19 @@ try {
         $seen.Update = $point.Date.AddMinutes(38)
         $result = Invoke-UdpSystemRestore -Context $context -Point $point
         Assert-Udp ($result.Status -eq 'Skipped' -and $seen.Runs.Count -eq 0 -and $seen.Started.Count -eq 0) 'After a Windows update, nothing is restored from inside Windows'
-        $result = Restart-UdpToRecovery -Context $context -Point $point
-        Assert-Udp ($result.Status -eq 'Success' -and $seen.Runs.Count -eq 1 -and $seen.Runs[0] -like 'shutdown.exe /r /o /t 15 /c *' -and -not (Test-Path -LiteralPath $note)) 'but the PC restarts into Windows'' recovery menu'
-        $seen.Exit = 1190
-        $result = Restart-UdpToRecovery -Context $context -Point $point
-        Assert-Udp ($result.Status -eq 'Failed' -and $result.Message -like '*1190*') 'and UDP says so when that did not work'
+        $recovery = { param([int[]]$Codes) $seen.Runs = @(); $seen.Exits = @($Codes); Restart-UdpToRecovery -Context $context -Point $point }
+        $result = & $recovery @(0, 0)
+        # Not "shutdown /r /o": Windows refuses that in a remote session (code 87).
+        Assert-Udp ($result.Status -eq 'Success' -and $seen.Runs.Count -eq 2 -and $seen.Runs[0] -eq 'ReAgentc.exe /boottore' -and $seen.Runs[1] -like 'shutdown.exe /r /t 15 /c *' -and -not (Test-Path -LiteralPath $note)) 'but the PC restarts into Windows'' recovery menu'
+        $result = & $recovery @(2, 0, 0, 0)
+        Assert-Udp ($result.Status -eq 'Success' -and (($seen.Runs | Select-Object -First 3) -join ', ') -eq 'ReAgentc.exe /boottore, ReAgentc.exe /enable, ReAgentc.exe /boottore') 'When that menu is switched off, UDP switches it on'
+        $result = & $recovery @(2, 2, 2)
+        Assert-Udp ($result.Status -eq 'Failed' -and $result.Message -like '*(code 2). Nothing was changed.*' -and @($seen.Runs -like 'shutdown*').Count -eq 0) 'Without that menu, the PC is not restarted and UDP says so'
+        $result = & $recovery @(0, 1190)
+        Assert-Udp ($result.Status -eq 'Failed' -and $result.Message -like '*1190*Restart it in the Start menu*') 'When only the restart does not work, UDP asks for it'
         $context.DryRun = $true
-        [void](Restart-UdpToRecovery -Context $context -Point $point)
-        Assert-Udp ($seen.Runs.Count -eq 2) 'A dry run does not restart the PC either'
+        [void](& $recovery @())
+        Assert-Udp ($seen.Runs.Count -eq 0) 'A dry run does not restart the PC either'
     }
 
     Test-UdpGroup 'Runs' 'What a step is doing' {
@@ -1315,8 +1327,8 @@ try {
             $c.PointList.Children[0].IsChecked = $true
             & $press $c.RestoreButton
             Assert-Udp ($simple -eq 'Collapsed' -and $seen.Jobs[-1] -eq 'Restart-UdpToRecovery 9') 'only for the restore points that need it'
-            & $look (New-UdpStepResult -Status Failed -Message 'Windows did not restart into its recovery menu (code 1190).')
-            Assert-Udp ($c.WarningText.Text -like '*1190*Shift*' -and $c.WindowsButton.Visibility -eq 'Collapsed') 'If that fails, UDP does not offer the way that can end in a blue screen'
+            & $look (New-UdpStepResult -Status Failed -Message 'Windows cannot open its recovery menu on this PC (code 2). Nothing was changed.')
+            Assert-Udp ($c.WarningText.Text -eq 'Windows cannot open its recovery menu on this PC (code 2). Nothing was changed.' -and $c.WindowsButton.Visibility -eq 'Collapsed') 'If that fails, UDP does not offer the way that can end in a blue screen'
             $window.Close()
 
             $window = New-UdpRestoreWindow -Context $context

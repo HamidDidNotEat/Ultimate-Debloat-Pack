@@ -223,6 +223,9 @@ function Get-UdpRestoreNotePath {
 # can end in a blue screen (0xc000021a). Microsoft says to start it from the recovery menu then:
 # https://learn.microsoft.com/windows/win32/sr/restore-points
 # So this only restarts the PC into that menu. The window has shown the steps to do there.
+# Not with "shutdown /r /o": Windows refuses that with code 87 in a remote session, and the usual window
+# of a Hyper-V VM is one. REAgentC, Microsoft's own tool for this menu, works in both:
+# https://learn.microsoft.com/windows-hardware/manufacture/desktop/reagentc-command-line-options
 function Restart-UdpToRecovery {
     param([Parameter(Mandatory)][hashtable]$Context, [Parameter(Mandatory)]$Point)
 
@@ -231,9 +234,19 @@ function Restart-UdpToRecovery {
         Write-UdpLog '[dry run] would restart this PC into the recovery menu' -Level DryRun
         return New-UdpStepResult -Status Success -Message 'Dry run: this PC does not restart.'
     }
+    $reagentc = Join-Path $env:SystemRoot 'System32\ReAgentc.exe'
+    $code = Invoke-UdpProcess -FilePath $reagentc -ArgumentList @('/boottore') -Label 'reagentc'
+    if ($code -ne 0) {
+        # On some PCs it is switched off, although Windows comes with it switched on.
+        Write-UdpLog "Windows' recovery menu is not available (code $code): trying to switch it on." -Level Warning
+        [void](Invoke-UdpProcess -FilePath $reagentc -ArgumentList @('/enable') -Label 'reagentc')
+        $code = Invoke-UdpProcess -FilePath $reagentc -ArgumentList @('/boottore') -Label 'reagentc'
+    }
+    if ($code -ne 0) { return New-UdpStepResult -Status Failed -Message "Windows cannot open its recovery menu on this PC (code $code). Nothing was changed. You can try to get there by hand: in the Start menu, hold the Shift key while you click Restart." }
+
     $shutdown = Join-Path $env:SystemRoot 'System32\shutdown.exe'
-    $code = Invoke-UdpProcess -FilePath $shutdown -ArgumentList @('/r', '/o', '/t', '15', '/c', 'UDP: Windows restarts into its recovery menu.') -Label 'shutdown'
-    if ($code -ne 0) { return New-UdpStepResult -Status Failed -Message "Windows did not restart into its recovery menu (code $code)." }
+    $code = Invoke-UdpProcess -FilePath $shutdown -ArgumentList @('/r', '/t', '15', '/c', 'UDP: Windows restarts into its recovery menu.') -Label 'shutdown'
+    if ($code -ne 0) { return New-UdpStepResult -Status Failed -Message "This PC did not restart by itself (code $code). Restart it in the Start menu: the recovery menu then opens on its own." }
     return New-UdpStepResult -Status Success -Message 'This PC restarts into the recovery menu in a few seconds.'
 }
 

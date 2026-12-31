@@ -179,7 +179,8 @@ function Update-UdpRestoreWindow {
     }
     $r.Mode = 'list'
     if ($end) { $problem = $end.Message }
-    if ((Get-UdpRestoreChoice).Updated) { Show-UdpRestoreWarning -Text "$problem Nothing was changed. You can also get to that menu by hand: in the Start menu, hold the Shift key while you click Restart." }
+    # Not Windows' own System Restore here: started from inside Windows, it can end in a blue screen.
+    if ((Get-UdpRestoreChoice).Updated) { Show-UdpRestoreWarning -Text $problem }
     else { Show-UdpRestoreWarning -Text "$problem Nothing was changed. You can try Windows' own System Restore instead: it uses the same restore points." -OfferWindows }
 }
 

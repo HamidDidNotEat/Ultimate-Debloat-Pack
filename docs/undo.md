@@ -22,11 +22,11 @@ UDP uses Windows' own System Restore for this. **Without UDP:** press Windows + 
 Going back to a moment before a Windows update can end in a blue screen when it is started from inside Windows. [Microsoft documents this](https://learn.microsoft.com/windows/win32/sr/restore-points) for Windows 10 and says to use the recovery menu instead. UDP notices such an update and then restarts the PC into that menu:
 
 1. Take a photo of the steps first: UDP cannot be open there.
-2. In the blue menu, choose *Troubleshoot > Advanced options > System Restore*. The menu is in the language of Windows.
+2. In the blue menu, choose *Troubleshoot > Advanced options > System Restore*. The menu is in the language of Windows, and may ask for your keyboard first.
 3. An encrypted drive asks for its recovery key. You find it at [aka.ms/myrecoverykey](https://aka.ms/myrecoverykey), for example on your phone.
 4. Click *Next*, choose the UDP restore point, then *Next* and *Finish*.
 
-By hand, you get to this menu by holding Shift while you click *Restart* in the Start menu. *Continue* leaves it without changing anything.
+By hand, you get to this menu by holding Shift while you click *Restart* in the Start menu, or with `reagentc /boottore` in Terminal (administrator) and a restart. The second way also works over Remote Desktop and in the window of a virtual machine. *Continue* leaves the menu without changing anything.
 
 ### Is the restore point still there?
 
