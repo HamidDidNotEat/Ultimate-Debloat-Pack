@@ -43,6 +43,7 @@ function Get-UdpWin11DebloatRelease {
     Get-UdpCheckedFile -Uri (Get-UdpGitHubFileUrl -Repo $repo -Tag $tag -Name $zipName) -OutFile $zipPath -Label 'Win11Debloat' -Sha256 $expected | Out-Null
 
     $extracted = Join-Path $folder 'extracted'
+    Set-UdpStepText 'Unpacking Win11Debloat'
     Expand-Archive -LiteralPath $zipPath -DestinationPath $extracted -Force
     $script = Get-ChildItem -LiteralPath $extracted -Recurse -File -Filter $tool.entryScript | Select-Object -First 1
     if (-not $script) { throw "$($tool.entryScript) was not found in the release archive." }
@@ -357,6 +358,7 @@ function Invoke-UdpWin11Debloat {
     if ($Options.Mode -ne 'Window') {
         Start-UdpActivity
         Set-UdpActivity -Text 'Looking for the apps Win11Debloat recommends removing'
+        Set-UdpStepText 'Looking for the apps Win11Debloat recommends removing'
         try {
             $catalog = @(Get-UdpWin11DebloatCatalog -Context $Context -Release $release)
             $found = @()
@@ -423,6 +425,7 @@ function Invoke-UdpWin11Debloat {
 
         Start-UdpActivity
         Set-UdpActivity -Text 'Checking what Win11Debloat did'
+        Set-UdpStepText 'Checking what Win11Debloat did'
         try {
             $catalog = @(Get-UdpWin11DebloatCatalog -Context $Context -Release $release)
             $lines = @(Read-UdpWin11DebloatLog -Path $log -From $logLength)
@@ -435,6 +438,10 @@ function Invoke-UdpWin11Debloat {
     }
 
     $lines = New-Object System.Collections.ArrayList
+    $doing = 'Changing settings'
+    if ($appCount -gt 0 -or $settings.RemoveDefaultApps) { $doing = 'Removing apps and changing settings' }
+    if ($Context.DryRun) { $doing = 'Asking Win11Debloat what it would change' }
+    Set-UdpStepText $doing
     $exitCode = Invoke-UdpProcess -FilePath $powershell -Label 'Win11Debloat' -Lines $lines -WorkingDirectory $release.Root -ArgumentList (
         @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $release.Script) + $arguments)
 
@@ -447,6 +454,7 @@ function Invoke-UdpWin11Debloat {
     if ($Context.DryRun) {
         return New-UdpStepResult -Status Success -Message "Win11Debloat $($release.Tag) ran in preview mode (-WhatIf); nothing was changed."
     }
+    Set-UdpStepText 'Checking what Win11Debloat did'
     try { $outcome = Get-UdpWin11DebloatOutcome -Context $Context -Catalog $catalog -Lines $lines -AppIds $appIds }
     catch {
         Write-UdpLog "UDP could not check which apps are left: $($_.Exception.Message)" -Level Warning

@@ -484,6 +484,36 @@ try {
         Assert-Udp ($seen.Runs.Count -eq 2) 'A dry run does not restart the PC either'
     }
 
+    Test-UdpGroup 'Runs' 'What a step is doing' {
+        $context = New-UdpTestContext
+        $state = { $context.Sync.StepStates['browser'] }
+        Set-UdpStepText 'Nobody is running'
+        $context.CurrentStepId = 'browser'
+        $context.PreparingEntry = @{ Cancel = $false }
+        Set-UdpStepText 'A later step is being prepared'
+        $context.Remove('PreparingEntry')
+        Assert-Udp ($context.Sync.StepStates.Count -eq 0) 'Only the running step says what it is doing'
+
+        # A question nobody answers: the run looks by itself whether it is done.
+        Set-UdpStepText 'Setting up Mozilla Firefox'
+        $seen = @{ Text = ''; Waiting = $false; Looks = 0; Request = $null }
+        $answer = Request-UdpDecision -Context $context -Kind 'Info' -Title 'Make Firefox your default browser' -Body 'Steps' -Buttons @((New-UdpButton 'continue' 'Continue' -Primary)) -Until {
+            $seen.Text = (& $state).Message
+            $seen.Waiting = (& $state).Waiting
+            $seen.Request = $context.Sync.Request
+            $seen.Looks++
+            $seen.Looks -eq 2
+        }
+        Assert-Udp ($answer -eq 'done' -and $seen.Looks -eq 2 -and $seen.Request.Title -like 'Make Firefox*' -and $null -eq $context.Sync.Request) 'A question can answer itself as soon as it is done'
+        Assert-Udp ($seen.Text -eq 'Waiting for you: Make Firefox your default browser' -and $seen.Waiting -and (& $state).Message -eq 'Setting up Mozilla Firefox' -and -not (& $state).Waiting) 'Meanwhile the step says that it waits for you'
+
+        function Wait-UdpSeconds { param([double]$Seconds) }
+        function Get-UdpWingetPath { return 'winget.exe' }
+        function Invoke-UdpProcess { param($FilePath, $ArgumentList, $Label, $Activity) $seen.Text = (& $state).Message; return 0 }
+        [void](Install-UdpWingetPackage -Context $context -Id 'Mozilla.Firefox' -Label 'Mozilla Firefox')
+        Assert-Udp ($seen.Text -eq 'Installing Mozilla Firefox') 'and while it installs something, what that is'
+    }
+
     Test-UdpGroup 'Runs' 'Steps that fail, and runs that are cut off' {
         $context = New-UdpTestContext
         $seen = @{ Restore = 0; Measured = 0; Task = $false; Calls = @(); Asked = @(); Answers = @(); Do = @{} }
@@ -949,17 +979,33 @@ try {
 
         function Test-UdpBrowserInstalled { param($Browser) return $true }
         function Start-Process { param($FilePath) $seen.Opened += $FilePath }
-        function Request-UdpDecision { param($Context, $Kind, $Title, $Body, $Buttons, [switch]$Beside) $seen.Asked = "$Title|$Beside"; $seen.Current = $seen.Then; return 'continue' }
+        # Then: the browser you choose in Settings.
+        function Request-UdpDecision {
+            param($Context, $Kind, $Title, $Body, $Buttons, [switch]$Beside, $Until)
+            $seen.Asked += "$Title|$Beside|$($seen.Opened.Count)"
+            if (-not $Beside) { return $seen.First }
+            $early = & $Until
+            $seen.Current = $seen.Then
+            $seen.Noticed = -not $early -and (& $Until)
+            return 'done'
+        }
+        $seen.Asked = @()
+        $seen.First = 'open'
         $seen.Current = 'MSEdgeHTM'
         $seen.Then = 'FirefoxURL-1A2B'
         $result = Invoke-UdpBrowser -Context $context -Options @{ Browser = 'firefox'; Extensions = $false }
-        Assert-Udp ($seen.Asked -eq 'Make Firefox your default browser|True' -and $seen.Opened.Count -eq 1 -and $result.Message -like '*Firefox is your default browser.*') 'The steps stay next to Settings, and UDP looks whether it worked'
+        Assert-Udp (($seen.Asked -join ', ') -eq 'Make Firefox your default browser|False|0, Make Firefox your default browser|True|1') 'The steps are shown in UDP''s own window first, then next to Settings'
+        Assert-Udp ($seen.Noticed -and $context.Sync.BringToFront -and $result.Message -like '*Firefox is your default browser.*') 'UDP notices the new default browser by itself and comes back in front'
         $result = Invoke-UdpBrowser -Context $context -Options @{ Browser = 'firefox'; Extensions = $false }
         Assert-Udp ($seen.Opened.Count -eq 1) 'Nothing is asked when the browser is the default already'
         $seen.Current = 'MSEdgeHTM'
         $seen.Then = 'MSEdgeHTM'
         $result = Invoke-UdpBrowser -Context $context -Options @{ Browser = 'firefox'; Extensions = $false }
         Assert-Udp ($result.Message -like '*Firefox is not your default browser yet*') 'If it is still another one, the result says so'
+        $seen.First = 'skip'
+        $opened = $seen.Opened.Count
+        $result = Invoke-UdpBrowser -Context $context -Options @{ Browser = 'firefox'; Extensions = $false }
+        Assert-Udp ($seen.Opened.Count -eq $opened -and $result.Status -eq 'Success' -and $result.Message -like '*Firefox is not your default browser yet*') '"Not now" opens nothing'
     }
 
     Test-UdpGroup 'Tools' 'Your own settings file for ShutUp10++' {
@@ -1148,7 +1194,45 @@ try {
             Assert-Udp ($sync.Response -eq 'continue') 'and can be answered there'
             $sync.Request = $null
             Update-UdpFromSync
-            Assert-Udp ((Get-UdpGuideWidth -ScreenWidth 1024) -eq 320 -and (Get-UdpGuideWidth -ScreenWidth 2560) -eq 420) 'The window stays narrow on every screen'
+            Assert-Udp ((Get-UdpGuideWidth -ScreenWidth 1024) -eq 340 -and (Get-UdpGuideWidth -ScreenWidth 2560) -eq 480) 'The window leaves room for the tool on every screen'
+            $area = New-Object System.Windows.Rect(0, 20, 1920, 1040)
+            Assert-Udp ((Get-UdpGuideTop -Area $area -Height 340) -eq 370 -and (Get-UdpGuideTop -Area $area -Height 1040) -eq 20) 'It is at eye level, not in the corner'
+
+            $sync.Request = & $question 'q3'
+            Update-UdpFromSync
+            Start-UdpGuideBlink
+            $c = $script:UdpGuide.Controls
+            Assert-Udp ($c.TitleText.Text -eq 'Make Firefox your default browser' -and $c.Frame.BorderBrush.HasAnimatedProperties -eq [System.Windows.SystemParameters]::ClientAreaAnimation) 'Its frame blinks when it appears'
+            # The run has seen by itself that it is done, while the question was in UDP's own window.
+            $script:UdpGuide.Window.Close()
+            $open = $w.Controls.Overlay.Visibility
+            $sync.Request = $null
+            Update-UdpFromSync
+            Assert-Udp ($open -eq 'Visible' -and $w.Controls.Overlay.Visibility -eq 'Collapsed') 'A question that answers itself closes by itself'
+        }
+
+        Test-UdpGroup 'Window' 'The line under a running step' {
+            $context = New-UdpTestContext
+            [void](Initialize-UdpWizard -Context $context)
+            $row = New-UdpStepRow -Id 'browser' -Name 'Alternative browser'
+            $color = { param($Name) [System.Windows.Application]::Current.FindResource($Name).Color }
+            $state = { $context.Sync.StepStates['browser'] }
+
+            $context.CurrentStepId = 'browser'
+            Set-UdpStepText 'Installing Mozilla Firefox'
+            Update-UdpStepRow -Row $row -State (& $state)
+            Assert-Udp ($row.Message.Text -eq 'Installing Mozilla Firefox' -and $row.Message.Foreground.Color -eq (& $color 'MutedBrush')) 'It says in grey what the step is doing'
+            (& $state).Since = (Get-Date).AddSeconds(-125)
+            Update-UdpStepRow -Row $row -State (& $state)
+            Assert-Udp ($row.Message.Text -match '^Installing Mozilla Firefox \(2:0[5-9]\)$') 'When it takes longer, a clock shows that it goes on'
+            Set-UdpStepText 'Waiting for you: Make Firefox your default browser' -Waiting
+            (& $state).Since = (Get-Date).AddSeconds(-125)
+            Update-UdpStepRow -Row $row -State (& $state)
+            Assert-Udp ($row.Message.Text -eq 'Waiting for you: Make Firefox your default browser' -and $row.Message.Foreground.Color -eq (& $color 'AccentBrush')) 'When it is your turn, it is blue'
+            Set-UdpStepState -Context $context -Id 'browser' -Status 'Success' -Message 'Mozilla Firefox installed.'
+            (& $state).Since = (Get-Date).AddSeconds(-125)
+            Update-UdpStepRow -Row $row -State (& $state)
+            Assert-Udp ($row.Message.Text -eq 'Mozilla Firefox installed.' -and $row.Message.Foreground.Color -eq (& $color 'MutedBrush')) 'At the end it says how the step went'
         }
 
         Test-UdpGroup 'Window' 'The first page, ShutUp10++''s page and "Restore this PC"' {

@@ -215,10 +215,7 @@ function Update-UdpPutBackWindow {
     }
     if ($p.Mode -ne 'run') { return }
 
-    foreach ($key in @($p.StepRows.Keys)) {
-        $state = $p.Sync.StepStates[$key]
-        if ($state) { Set-UdpStepRowState -Row $p.StepRows[$key] -Status $state.Status -Message $state.Message }
-    }
+    foreach ($key in @($p.StepRows.Keys)) { Update-UdpStepRow -Row $p.StepRows[$key] -State $p.Sync.StepStates[$key] }
     # Large apps take a while without saying how far they are, so UDP says how long it has been.
     if ($p.Step -ne $p.Sync.CurrentStep) { $p.Step = $p.Sync.CurrentStep; $p.Watch = [System.Diagnostics.Stopwatch]::StartNew() }
     $status = "Now: $($p.Step)"

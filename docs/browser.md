@@ -106,8 +106,8 @@ Restart the browser afterwards. The extensions themselves stay installed but are
 
 Windows does not allow a program to set the default browser in a clean, supported way. The only way around that is to forge the protected `UserChoice` hash, which UDP does not do.
 
-At the end of this step, UDP opens the browser's own page under **Settings > Default apps** ([Microsoft's documentation](https://learn.microsoft.com/windows/apps/develop/launch/launch-default-apps-settings)). The steps stay on screen next to it:
+At the end of this step, UDP shows what to do and then opens the browser's own page under **Settings > Default apps** ([Microsoft's documentation](https://learn.microsoft.com/windows/apps/develop/launch/launch-default-apps-settings)). The steps stay on screen in a blue window next to it:
 1. Click **Set default** at the top of the page.
-2. Close Settings and click Continue in UDP.
+2. That is all: UDP notices it and goes on by itself. If it does not, click Continue.
 
-UDP then looks whether links open in the browser now, and says so in the results. If the browser is the default already, this part is skipped. On Windows 10, and on Windows 11 without the updates of April 2023, Settings opens on the list of all apps, and the steps say where to click there.
+The results say whether links open in the browser now. If it is the default already, this part is skipped, and *Not now* leaves everything as it is. On Windows 10, and on Windows 11 without the updates of April 2023, Settings opens on the list of all apps, and the steps say where to click there.

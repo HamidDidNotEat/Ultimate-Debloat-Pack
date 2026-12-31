@@ -132,6 +132,7 @@ function Get-UdpPreparedTool {
         Write-UdpLog "$($entry.Name) is still being prepared in the background; waiting for it." -Level Info
         $runner = $state.Runner
         Start-UdpActivity
+        Set-UdpStepText "Getting $($entry.Name) ready"
         try {
             while ($entry.Status -eq 'Running' -and $runner -and -not $runner.Handle.IsCompleted) {
                 Assert-UdpNotStopped

@@ -132,6 +132,7 @@ function Get-UdpBcuPortable {
     $extracted = Join-Path $folder 'extracted'
     New-Item -ItemType Directory -Path $extracted -Force | Out-Null
     $tar = Join-Path $env:SystemRoot 'System32\tar.exe'
+    Set-UdpStepText "Unpacking $($Tool.name)"
     # Relative names: tar.exe cannot open a full path with letters outside the PC's own code page (a
     # Cyrillic or Japanese user name on a Western Windows, for example).
     $code = Invoke-UdpProcess -FilePath $tar -WorkingDirectory $folder -ArgumentList @('-xf', $release.Name, '-C', 'extracted') -Label 'tar'
@@ -155,7 +156,7 @@ function Get-UdpBcuInstalled {
     param([hashtable]$Context, $Tool, [switch]$RemoveAtEnd)
 
     $before = Get-UdpWingetPackageState -Id $Tool.winget
-    $install = Install-UdpWingetPackage -Context $Context -Id $Tool.winget
+    $install = Install-UdpWingetPackage -Context $Context -Id $Tool.winget -Label $Tool.name
     if (-not $install.Success) { throw "winget could not install BCU (exit code $($install.ExitCode))." }
     if ($Context.DryRun) { return $null }
     if ($RemoveAtEnd -and $before -eq 'Missing') {

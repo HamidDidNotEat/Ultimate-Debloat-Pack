@@ -68,6 +68,7 @@ function Get-UdpPortableFromDirect {
             $exe = $file
             if ($Tool.direct.archive -eq 'zip') {
                 $extracted = Join-Path $folder 'extracted'
+                Set-UdpStepText "Unpacking $($Tool.name)"
                 Expand-Archive -LiteralPath $file -DestinationPath $extracted -Force -ErrorAction Stop
                 $exe = Get-ChildItem -LiteralPath $extracted -Recurse -File -Filter $ExeName | Select-Object -First 1 -ExpandProperty FullName
                 if (-not $exe) { throw "$ExeName was not found in $($Tool.direct.fileName)." }
@@ -91,7 +92,7 @@ function Get-UdpPortableFromWinget {
         return $null
     }
 
-    $install = Install-UdpWingetPackage -Context $Context -Id $Tool.winget
+    $install = Install-UdpWingetPackage -Context $Context -Id $Tool.winget -Label $Tool.name
     if (-not $install.Success) { throw "winget install failed (exit code $($install.ExitCode))." }
     if ($before -eq 'Missing') {
         # Surely not one of your programs: it comes and goes with this run.

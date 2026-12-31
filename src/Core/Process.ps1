@@ -244,6 +244,7 @@ function Invoke-UdpInteractiveProcess {
     $null = $process.Handle
     $watch = [System.Diagnostics.Stopwatch]::StartNew()
     Start-UdpActivity
+    Set-UdpStepText "Opening $Label"
 
     $shown = $false
     $hadWindow = $false
@@ -286,6 +287,7 @@ function Invoke-UdpInteractiveProcess {
             Start-Sleep -Milliseconds 500
         }
         Stop-UdpActivity
+        if ($shown) { Set-UdpStepText "$Label is open. UDP goes on when you close it." -Waiting }
 
         # If the PC restarts from here on, this tool was in your hands: a continued run leaves it out.
         if ($shown -and $script:UdpLogContext.CurrentStepId) { Set-UdpRunRecordStep -Context $script:UdpLogContext -Id $script:UdpLogContext.CurrentStepId -Status 'Opened' }
@@ -415,6 +417,28 @@ function Move-UdpWindowBeside {
         # It stays where it is: the instructions can be moved too.
         return $false
     }
+}
+
+# The same for a window UDP did not start as a program of its own, such as Windows' settings or a page in
+# your browser: the one in front, unless it is UDP's own or the desktop.
+function Move-UdpFrontWindowBeside {
+    param($Area)
+    if (-not $Area) { return $false }
+    try {
+        Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+        $walker = [System.Windows.Automation.TreeWalker]::ControlViewWalker
+        $desktop = [System.Windows.Automation.AutomationElement]::RootElement
+        # What has the keyboard, and from there up to its window.
+        $window = [System.Windows.Automation.AutomationElement]::FocusedElement
+        while ($window) {
+            $parent = $walker.GetParent($window)
+            if (-not $parent -or $parent -eq $desktop) { break }
+            $window = $parent
+        }
+        if (-not $window -or $window.Current.ProcessId -eq $PID -or $window.Current.ClassName -in 'Progman', 'WorkerW', 'Shell_TrayWnd') { return $false }
+        return (Move-UdpWindowBeside -Window ([IntPtr]$window.Current.NativeWindowHandle) -Area $Area)
+    }
+    catch { return $false }
 }
 
 # True when one of these processes shows a window a person can see: a top-level window on screen

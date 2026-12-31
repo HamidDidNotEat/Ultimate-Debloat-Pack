@@ -124,6 +124,7 @@ function Invoke-UdpShutUp10 {
             Write-UdpLog "[dry run] would run: $exe `"$configPath`" /quiet" -Level DryRun
             return New-UdpStepResult -Status Success -Message 'Dry run: settings not applied.'
         }
+        Set-UdpStepText 'Applying the settings from your file'
         $exitCode = Invoke-UdpProcess -FilePath $exe -ArgumentList @($configPath, '/quiet') -Label 'ShutUp10++'
         if ($exitCode -ne 0) { return New-UdpStepResult -Status Failed -Message "ShutUp10++ exited with code $exitCode." }
         return New-UdpStepResult -Status Success -Message "The $($config.Settings) settings from your file were applied."

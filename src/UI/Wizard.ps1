@@ -798,13 +798,30 @@ function New-UdpStepRow {
     return [pscustomobject]@{ Id = $Id; Root = $grid; Glyph = $glyph; Message = $message }
 }
 
+# $Waiting: it is your turn, so the line under the name is blue instead of grey.
 function Set-UdpStepRowState {
-    param($Row, [string]$Status, [string]$Message)
+    param($Row, [string]$Status, [string]$Message, [switch]$Waiting)
     $style = $script:StatusGlyphs[$Status]
     if (-not $style) { $style = $script:StatusGlyphs.Pending }
     $Row.Glyph.Text = $style.Glyph
     $Row.Glyph.Foreground = New-UdpBrush $style.Color
     $Row.Message.Text = $Message
+    $color = 'MutedBrush'
+    if ($Waiting) { $color = 'AccentBrush' }
+    $Row.Message.Foreground = [System.Windows.Application]::Current.FindResource($color)
+}
+
+# Shows what the run says about a step (Set-UdpStepState). While UDP works on something for longer, the
+# line also has a clock, so you see that it is not stuck.
+function Update-UdpStepRow {
+    param($Row, $State)
+    if (-not $State) { return }
+    $text = [string]$State.Message
+    if ($State.Status -eq 'Running' -and $text -and -not $State.Waiting) {
+        $time = (Get-Date) - $State.Since
+        if ($time.TotalSeconds -ge 10) { $text += ' ({0}:{1:00})' -f [math]::Floor($time.TotalMinutes), $time.Seconds }
+    }
+    Set-UdpStepRowState -Row $Row -Status $State.Status -Message $text -Waiting:([bool]$State.Waiting)
 }
 
 function Start-UdpWizardRun {
@@ -836,15 +853,20 @@ function Start-UdpWizardRun {
     $w.Runner = Start-UdpRunner -Context $ctx -Selection $selection
 }
 
+function Hide-UdpOverlay {
+    $w = $script:Wizard
+    $w.Controls.Overlay.Visibility = 'Collapsed'
+    # The buttons go with their question, so a key that is held down cannot press one again.
+    $w.Controls.OverlayButtons.Children.Clear()
+    if ($w.LogWasExpanded) { $w.Controls.LogExpander.IsExpanded = $true }
+    $w.LogWasExpanded = $false
+}
+
 function Complete-UdpRequest {
     param([string]$Answer)
     $sync = $script:Wizard.Context.Sync
-    $script:Wizard.Controls.Overlay.Visibility = 'Collapsed'
-    # The buttons go with their question, so a key that is held down cannot press one again.
-    $script:Wizard.Controls.OverlayButtons.Children.Clear()
+    Hide-UdpOverlay
     if ($script:UdpGuide -and $sync.Request -and $script:UdpGuide.Guide.Id -eq $sync.Request.Id) { Close-UdpGuideWindow }
-    if ($script:Wizard.LogWasExpanded) { $script:Wizard.Controls.LogExpander.IsExpanded = $true }
-    $script:Wizard.LogWasExpanded = $false
     # The step that asked reads what you ticked from the objects it sent (Request-UdpDecision).
     foreach ($box in $script:Wizard.ChoiceBoxes) { $box.Tag.Checked = [bool]$box.IsChecked }
     $script:Wizard.ChoiceBoxes = @()
@@ -961,7 +983,7 @@ function Show-UdpOverlay {
         [void]$c.OverlayBody.Children.Add($box)
     }
     $c.OverlayHint.Text = ''
-    if ($Request.Kind -eq 'Briefing') { $c.OverlayHint.Text = 'No need to remember this: these instructions stay on screen.' }
+    if ($Request.Kind -eq 'Briefing') { $c.OverlayHint.Text = 'No need to remember this: the instructions stay on screen, in a blue window on the right.' }
     $c.OverlayScroll.ScrollToTop()
     Add-UdpRequestButtons -Panel $c.OverlayButtons -Buttons $Request.Buttons
     $c.Overlay.Visibility = 'Visible'
@@ -1076,10 +1098,7 @@ function Update-UdpFromSync {
     $current = [string]$sync.CurrentStep
     (Get-UdpPageControl 'run' 'CurrentStepText').Text = $current
     if ($w.CloseWhenDone) { $c.FooterStatus.Text = "Closing after this step: $current" } else { $c.FooterStatus.Text = "Running: $current" }
-    foreach ($id in @($w.StepRows.Keys)) {
-        $state = $sync.StepStates[$id]
-        if ($state) { Set-UdpStepRowState -Row $w.StepRows[$id] -Status $state.Status -Message $state.Message }
-    }
+    foreach ($id in @($w.StepRows.Keys)) { Update-UdpStepRow -Row $w.StepRows[$id] -State $sync.StepStates[$id] }
 
     # What the step is doing right now: a download's progress, or a tool that does not react.
     $activity = $sync.Activity
@@ -1096,6 +1115,8 @@ function Update-UdpFromSync {
 
     $request = $sync.Request
     if ($request -and $request.Id -ne $w.ShownRequestId) { Show-UdpRequest -Request $request }
+    # The run has answered its question itself (Request-UdpDecision -Until).
+    if (-not $request -and $c.Overlay.Visibility -eq 'Visible') { Hide-UdpOverlay }
 
     if ($sync.Finished) {
         $w.Running = $false

@@ -164,6 +164,7 @@ function Invoke-UdpEdgeRemoval {
     }
 
     $started = (Get-Date).AddSeconds(-5)
+    Set-UdpStepText 'Removing Microsoft Edge'
     $exitCode = Invoke-UdpProcess -FilePath $powershell -Label $tool.name -ArgumentList $arguments
 
     # Exit code 0: the uninstaller ran. Anything else: the script stopped with an error, normally
@@ -229,6 +230,7 @@ function Wait-UdpEdgeRemoved {
             $wait = if ($TimeoutSeconds -ge 120) { "$([int]($TimeoutSeconds / 60)) minutes" } else { "$TimeoutSeconds seconds" }
             Write-UdpLog "Waiting for Edge's own uninstaller to finish (up to $wait): $(Get-UdpEdgeLeftoverText)" -Level Info
             Set-UdpActivity -Text "Waiting for Edge's own uninstaller to finish. This can take up to $wait."
+            Set-UdpStepText "Waiting for Edge's own uninstaller to finish"
             $announced = $true
         }
         Start-Sleep -Seconds 3

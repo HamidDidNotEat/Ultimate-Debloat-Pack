@@ -295,6 +295,7 @@ function Install-UdpOfficeProduct {
     Write-UdpLog "Configuration for $($setup.name): $configuration" -Level Detail
 
     # It downloads a few GB and prints nothing meanwhile, so it may be silent for longer than others.
+    Set-UdpStepText "Installing $Label"
     $code = Invoke-UdpProcess -FilePath $exe -ArgumentList @('/configure', $file) -WorkingDirectory $folder -Label $setup.name -QuietSeconds 2700 -Activity (
         "Installing $Label with $($setup.name). It downloads a lot and does not say how far it is. This can take 10 to 30 minutes, longer with a slow connection.")
     if (@(Get-UdpInstalledPrograms | Where-Object { $_.id -like "HKLM*\$Product - *" }).Count -gt 0) { return New-UdpStepResult -Status Success -Message 'It is back.' }
@@ -310,6 +311,7 @@ function Repair-UdpStore {
     [void](Invoke-UdpProcess -FilePath (Join-Path $env:SystemRoot 'System32\WSReset.exe') -ArgumentList @('-i') -Label 'WSReset')
     $watch = [System.Diagnostics.Stopwatch]::StartNew()
     Start-UdpActivity
+    Set-UdpStepText 'Windows is installing the Microsoft Store'
     try {
         while ($watch.Elapsed.TotalMinutes -lt 5) {
             Set-UdpActivity -Text 'Windows is installing the Microsoft Store. This can take a few minutes.' -Button 'Stop waiting'
@@ -392,6 +394,7 @@ function Restore-UdpApp {
     if ($install.RebootRequired) { return New-UdpStepResult -Status Success -Message 'It is back after the next restart.' }
 
     $back = $null
+    Set-UdpStepText 'Checking that it is back'
     foreach ($attempt in 1..5) {
         try { $back = Test-UdpAppIsBack -Item $Item } catch { Write-UdpLog "UDP could not check whether $($Item.Name) is back: $($_.Exception.Message)" -Level Detail; break }
         if ($back -ne $false) { break }
@@ -424,7 +427,8 @@ function Invoke-UdpPutBack {
         $result = New-UdpStepResult -Status Skipped -Message 'Not started: you stopped UDP.'
         if (-not $sync.Aborted) {
             $sync.CurrentStep = "$($item.Name) ($number of $($Items.Count))"
-            Set-UdpStepState -Context $Context -Id $item.Key -Status 'Running'
+            $Context.CurrentStepId = $item.Key
+            Set-UdpStepText 'Looking for it'
             Write-UdpLog "=== Putting back $($item.Name) ===" -Level Step
             try {
                 # Only the result object counts, never stray output of a command in there.
@@ -443,6 +447,7 @@ function Invoke-UdpPutBack {
             $level = @{ Success = 'Success'; Partial = 'Warning'; Skipped = 'Warning'; Failed = 'Error' }[$result.Status]
             Write-UdpLog "$($item.Name): $($result.Status). $($result.Message)" -Level $level
         }
+        $Context.CurrentStepId = $null
         Set-UdpStepState -Context $Context -Id $item.Key -Status $result.Status -Message $result.Message
         $sync.Progress = [int](100 * $number / $Items.Count)
         $results += [pscustomobject]@{ Key = $item.Key; Name = $item.Name; Status = $result.Status; Message = $result.Message; Way = $item.Way }

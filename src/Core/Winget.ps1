@@ -84,6 +84,7 @@ function Install-UdpWingetPackage {
     }
 
     $result = $null
+    Set-UdpStepText "Installing $Label"
     foreach ($attempt in 1, 2) {
         $code = Invoke-UdpProcess -FilePath $winget -ArgumentList $arguments -Label "winget install $Id" -Activity "Installing $Label with winget. winget downloads it first, which can take a few minutes."
         $already = ($code -eq $script:WingetCodes.PackageAlreadyInstalled -or

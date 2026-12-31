@@ -1,7 +1,8 @@
 # The window with the instructions. While you work in a tool, that tool covers UDP's own window, so the
-# instructions stay in a narrow window at the right edge of the screen, in front of the others. It
-# closes by itself together with the tool. What it shows comes from the run (Runner.ps1): the guide of
-# the tool that is open (Sync.Guide), or a question about something you do outside UDP (Beside).
+# instructions stay in a window of their own at the right edge of the screen, in front of the others.
+# It must not be overlooked: a blue frame, at eye level, that blinks when it appears. It closes by
+# itself together with the tool. What it shows comes from the run (Runner.ps1): the guide of the tool
+# that is open (Sync.Guide), or a question about something you do outside UDP (Beside).
 
 $script:UdpGuide = $null
 
@@ -27,7 +28,30 @@ function Get-UdpScreenArea {
 # About a quarter of the screen, but never too narrow to read or too wide for the tool next to it.
 function Get-UdpGuideWidth {
     param([double]$ScreenWidth)
-    return [math]::Max(320, [math]::Min(420, [math]::Round($ScreenWidth * 0.27)))
+    return [math]::Max(340, [math]::Min(480, [math]::Round($ScreenWidth * 0.27)))
+}
+
+# In the middle of the screen's height. The corner at the bottom is where Windows shows its own small
+# messages, which nobody reads.
+function Get-UdpGuideTop {
+    param($Area, [double]$Height)
+    return $Area.Top + [math]::Max(0, ($Area.Height - $Height) / 2)
+}
+
+# Draws your eye to the window: its frame changes to orange and back a few times, slowly. Not when
+# Windows' animations are switched off.
+function Start-UdpGuideBlink {
+    $g = $script:UdpGuide
+    if (-not $g -or -not [System.Windows.SystemParameters]::ClientAreaAnimation) { return }
+    $app = [System.Windows.Application]::Current
+    $brush = New-Object System.Windows.Media.SolidColorBrush($app.FindResource('AccentBrush').Color)
+    $time = New-Object System.Windows.Duration([TimeSpan]::FromMilliseconds(450))
+    $blink = New-Object System.Windows.Media.Animation.ColorAnimation($app.FindResource('WarningBorderBrush').Color, $time)
+    $blink.AutoReverse = $true
+    $blink.RepeatBehavior = New-Object System.Windows.Media.Animation.RepeatBehavior([double]4)
+    $g.Controls.Frame.BorderBrush = $brush
+    $g.Controls.Band.Background = $brush
+    $brush.BeginAnimation([System.Windows.Media.SolidColorBrush]::ColorProperty, $blink)
 }
 
 # What the window should show right now, or nothing.
@@ -48,14 +72,14 @@ function New-UdpGuideWindow {
     $main = $script:Wizard.Window
     $window = Import-UdpXaml -Path (Join-Path $script:Wizard.Context.Root 'ui\Guide.xaml')
     $controls = @{}
-    foreach ($name in 'TitleText', 'BodyPanel', 'ButtonPanel', 'FrontCheck', 'Scroll') { $controls[$name] = $window.FindName($name) }
+    foreach ($name in 'Frame', 'Band', 'TitleText', 'BodyPanel', 'ButtonPanel', 'FrontCheck', 'Scroll') { $controls[$name] = $window.FindName($name) }
     $window.Icon = $main.Icon
     $window.Title = "UDP instructions: $($Guide.Title)"
     $controls.TitleText.Text = $Guide.Title
     Add-UdpFormattedText -Panel $controls.BodyPanel -Text $Guide.Body
     if ($Guide.Buttons) { Add-UdpRequestButtons -Panel $controls.ButtonPanel -Buttons $Guide.Buttons }
 
-    # As high as its text, at the bottom right: the buttons of most programs are at the top.
+    # As high as its text. The place follows as soon as that is known.
     $area = Get-UdpScreenArea -Window $main
     $window.Width = Get-UdpGuideWidth -ScreenWidth $area.Width
     $window.MaxHeight = $area.Height
@@ -65,11 +89,10 @@ function New-UdpGuideWindow {
     $script:UdpGuide = @{ Guide = $Guide; Window = $window; Controls = $controls; Area = $area; Closing = $false }
     $controls.FrontCheck.Add_Checked({ $script:UdpGuide.Window.Topmost = $true })
     $controls.FrontCheck.Add_Unchecked({ $script:UdpGuide.Window.Topmost = $false })
+    $window.Add_Loaded({ if ($script:UdpGuide) { $script:UdpGuide.Window.Top = Get-UdpGuideTop -Area $script:UdpGuide.Area -Height $script:UdpGuide.Window.ActualHeight } })
     $window.Add_ContentRendered({
-            $g = $script:UdpGuide
-            if (-not $g) { return }
-            $g.Window.Top = $g.Area.Bottom - $g.Window.ActualHeight
             Update-UdpGuideArea
+            Start-UdpGuideBlink
         })
     foreach ($event in 'LocationChanged', 'StateChanged') { $window."Add_$event"({ Update-UdpGuideArea }) }
     $window.Add_SizeChanged({ Update-UdpGuideArea })
@@ -118,7 +141,11 @@ function Complete-UdpGuideWindow {
 
 # The button "Show the instructions" on the Run page.
 function Show-UdpGuideAgain {
-    if ($script:UdpGuide) { Show-UdpWindowInFront -Window $script:UdpGuide.Window -Stay:([bool]$script:UdpGuide.Controls.FrontCheck.IsChecked); return }
+    if ($script:UdpGuide) {
+        Show-UdpWindowInFront -Window $script:UdpGuide.Window -Stay:([bool]$script:UdpGuide.Controls.FrontCheck.IsChecked)
+        Start-UdpGuideBlink
+        return
+    }
     $guide = Get-UdpCurrentGuide
     if ($guide) { Show-UdpGuideWindow -Guide $guide }
 }
@@ -137,8 +164,8 @@ function Update-UdpGuide {
     }
     if ($w.GuideId -eq $guide.Id) { return }
     $w.GuideId = $guide.Id
-    $text = 'Follow the instructions in the small window at the edge of the screen.'
-    if (-not $guide.Beside) { $text = "$($guide.Title) has a window of its own, and its instructions stay on screen next to it. When you close $($guide.Title), UDP goes on by itself." }
+    $text = 'Your turn: follow the instructions in the blue window on the right side of the screen.'
+    if (-not $guide.Beside) { $text = "$($guide.Title) has a window of its own, and its instructions stay on screen in the blue window on the right. When you close $($guide.Title), UDP goes on by itself." }
     (Get-UdpPageControl 'run' 'GuideBoxText').Text = $text
     $box.Visibility = 'Visible'
     Show-UdpGuideWindow -Guide $guide
