@@ -64,6 +64,8 @@ foreach ($folder in 'src\Core', 'src\Steps') {
 }
 
 $workDir = Join-Path $env:TEMP 'UDP-test'
+# Left behind by a test run that was cut off.
+if (Test-Path -LiteralPath $workDir) { Remove-Item -LiteralPath $workDir -Recurse -Force }
 $context = @{ Root = $root; DryRun = $true; WorkDir = $workDir; Sync = $null; Quiet = $true }
 Set-UdpLogContext -Context $context
 New-Item -ItemType Directory -Path $workDir -Force | Out-Null
@@ -441,9 +443,9 @@ if ($Online) {
     $copilot = @($recommended | Where-Object { $_.Winget })[0]
     $outcome = & {
         function Get-UdpStoreAppNames { return @() }
-        Get-UdpWin11DebloatOutcome -Context $context -Catalog $recommended -Lines @("Removing $($copilot.Ids[0])", ($chrome.WingetAllUsersUninstallDeferred -f $copilot.Ids[0])) -AppIds @()
+        Get-UdpWin11DebloatOutcome -Context $context -Catalog $recommended -Lines @("Removing $($copilot.Ids[-1])", ($chrome.WingetAllUsersUninstallDeferred -f $copilot.Ids[-1])) -AppIds @()
     }
-    Assert-Udp (($outcome.Later -join ',') -eq 'Microsoft Copilot') "Win11Debloat $($release.Tag): UDP notices an app that goes at the next sign-in"
+    Assert-Udp (($outcome.Later -join ',') -eq 'Microsoft Copilot' -and $outcome.Left.Count -eq 0) "Win11Debloat $($release.Tag): UDP notices an app that goes at the next sign-in"
     $presets = ([System.IO.File]::ReadAllText((Join-Path $release.Root 'Config\DefaultSettings.json')) | ConvertFrom-Json).Settings
     Assert-Udp (@($presets | Where-Object { $_.Value -and $_.Name -in 'DisableCopilot', 'DisableWidgets' }).Count -eq 2) "Win11Debloat $($release.Tag): Copilot and the widgets go with its recommended settings"
 

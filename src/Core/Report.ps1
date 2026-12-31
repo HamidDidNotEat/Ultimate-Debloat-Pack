@@ -35,17 +35,20 @@ function Get-UdpRestorePointsGB {
     catch { return $null }
 }
 
-function Get-UdpStartupEntryCount {
-    $count = 0
+# What starts with Windows, by name.
+function Get-UdpStartupEntryNames {
     $skip = @('PSPath', 'PSParentPath', 'PSChildName', 'PSDrive', 'PSProvider')
     foreach ($key in 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Run', 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Run', 'HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Run') {
         $values = Get-ItemProperty -Path $key -ErrorAction SilentlyContinue
-        if ($values) { $count += @($values.PSObject.Properties | Where-Object { $skip -notcontains $_.Name }).Count }
+        if ($values) { $values.PSObject.Properties | Where-Object { $skip -notcontains $_.Name } | ForEach-Object { $_.Name } }
     }
     foreach ($folder in [Environment]::GetFolderPath('Startup'), [Environment]::GetFolderPath('CommonStartup')) {
-        if ($folder) { $count += @(Get-ChildItem -LiteralPath $folder -File -ErrorAction SilentlyContinue | Where-Object { $_.Name -ne 'desktop.ini' }).Count }
+        if ($folder) { Get-ChildItem -LiteralPath $folder -File -ErrorAction SilentlyContinue | Where-Object { $_.Name -ne 'desktop.ini' } | ForEach-Object { $_.BaseName } }
     }
-    return $count
+}
+
+function Get-UdpStartupEntryCount {
+    return @(Get-UdpStartupEntryNames).Count
 }
 
 function Get-UdpDesktopProgramCount {
@@ -62,10 +65,11 @@ function Get-UdpDesktopProgramCount {
 }
 
 function Get-UdpStoreAppCount {
-    # Apps from the Store (not frameworks or Windows system components), for all users when allowed.
+    # Apps from the Store (not frameworks, Windows system components or the empty package 0.0.0.0 that
+    # Windows keeps in the place of some discontinued apps), for all users when allowed.
     try { $packages = @(Get-AppxPackage -AllUsers -PackageTypeFilter Main -ErrorAction Stop) }
     catch { $packages = @(Get-AppxPackage -PackageTypeFilter Main -ErrorAction SilentlyContinue) }
-    return @($packages | Where-Object { -not $_.IsFramework -and [string]$_.SignatureKind -eq 'Store' } | ForEach-Object { $_.Name } | Sort-Object -Unique).Count
+    return @($packages | Where-Object { -not $_.IsFramework -and [string]$_.SignatureKind -eq 'Store' -and [string]$_.Version -ne '0.0.0.0' } | ForEach-Object { $_.Name } | Sort-Object -Unique).Count
 }
 
 # RAM in use as Task Manager shows it: total memory minus available memory (free and standby)

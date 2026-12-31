@@ -1055,10 +1055,15 @@ function Show-UdpFinishPage {
     }
     if ($sync.Uninstalled -gt 0) {
         $line = Get-UdpPageControl 'finish' 'UninstalledText'
-        $line.Text = "$($sync.Uninstalled) apps were uninstalled. UDP noted them, so you can put them back."
-        if ($sync.Uninstalled -eq 1) { $line.Text = '1 app was uninstalled. UDP noted it, so you can put it back.' }
-        $names = @($sync.UninstalledNames | Where-Object { $_ })
-        if ($names.Count -gt 0) { $line.Text += " $((@($names | Select-Object -First 25)) -join ', ')$(if ($names.Count -gt 25) { ' and more' })." }
+        # Counted by name, like the first page and "Put apps back": the widgets are one app there.
+        $names = @($sync.UninstalledNames | Where-Object { $_ } | Sort-Object -Unique)
+        $count = $names.Count
+        if ($count -eq 0) { $count = $sync.Uninstalled }
+        $line.Text = "$count apps were uninstalled. UDP noted them, so you can put them back"
+        if ($count -eq 1) { $line.Text = '1 app was uninstalled. UDP noted it, so you can put it back' }
+        if ($names.Count -gt 25) { $names = @($names | Select-Object -First 25) + "and $($count - 25) more" }
+        if ($names.Count -gt 0) { $line.Text += ": $($names -join ', ')" }
+        $line.Text += '.'
         $line.Visibility = 'Visible'
     }
 

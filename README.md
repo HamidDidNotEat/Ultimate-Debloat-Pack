@@ -94,7 +94,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\UDP.ps1 -RevertBrowser
 - **One restart.** The tools' own restart prompts are suppressed; you restart once at the end.
 - **One language.** UDP and every tool it opens are in English, whatever the language of Windows, so the guides match what you see.
 - **Put apps back** (from v0.1.20). UDP notes everything that gets uninstalled. If you miss an app later, start UDP again and it installs the app from its official source. [More](docs/put-apps-back.md)
-- **Before/after report.** UDP measures the PC when it starts and once more after the restart, then shows what changed: processes, RAM, services, startup entries, programs, apps and disk space.
+- **Before/after report.** UDP measures the PC when it starts and once more after the restart, then shows what changed: processes, RAM, services, startup entries, programs, apps, disk space and what restore points take of it. After later Windows updates, the first page names the apps that came or went since then.
 - **Readable code.** Windows PowerShell 5.1 and WPF, no external modules, no obfuscation, tested in CI.
 
 ## What's included

@@ -59,7 +59,7 @@ function New-UdpSync {
             WindowsUpdate   = ''
             # What Windows' updates since the last run have changed, as text (Updates.ps1).
             UpdateReview    = ''
-            # The names behind Uninstalled.
+            # The names behind Uninstalled, as "Put apps back" shows them.
             UninstalledNames = @()
         })
 }
@@ -210,7 +210,7 @@ function Save-UdpUninstalledApps {
     try {
         $gone = @(Update-UdpAppList -Context $Context -By $By)
         # The report after the restart notes apps too, without a run.
-        if ($By -and $Context.Sync) { $Context.Sync.UninstalledNames = @($Context.Sync.UninstalledNames) + @($gone | ForEach-Object { $_.name }) }
+        if ($By -and $Context.Sync) { $Context.Sync.UninstalledNames = @($Context.Sync.UninstalledNames) + @($gone | ForEach-Object { Get-UdpShownAppName -Context $Context -App $_ }) | Select-Object -Unique }
         return $gone.Count
     }
     catch {

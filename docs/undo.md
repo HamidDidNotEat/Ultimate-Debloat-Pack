@@ -62,7 +62,7 @@ UDP notes everything that gets uninstalled. Start UDP, click **Put apps back** o
 
 - `%ProgramData%\UDP\logs\`: one log file per run, plus Win11Debloat's transcript. UDP opens this folder for you: *Open the logs folder*, at the bottom left of its window.
 - `%ProgramData%\UDP\state.json`: the browser policies UDP created, so they can be reverted, and how far your last run got. **Please do not delete it**: without it UDP cannot undo those policies, continue a run that was cut off or show your before/after report.
-- `%ProgramData%\UDP\apps\`: the list of installed and uninstalled apps, for *Put apps back*. It stays on your PC.
+- `%ProgramData%\UDP\apps\`: the list of installed and uninstalled apps, for *Put apps back*, and the list from your last report, to compare with after Windows updates. They stay on your PC.
 - `%ProgramData%\UDP\reports\`: your before/after reports.
 - `%ProgramData%\UDP\ooshutup10.cfg`: your settings file for ShutUp10++, if you chose one.
 - System Protection stays on, with the room for restore points described above, also in the settings of point-in-time restore.

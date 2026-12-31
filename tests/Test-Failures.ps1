@@ -375,7 +375,7 @@ try {
         $result = & $run @('> Removing selected apps for all users...', 'Removing Test.Clock', '> Disabling Bing...', "L'op$([char]0xE9)ration a r$([char]0xE9)ussi.", "AVERTISSEMENT : 1 feature change(s) failed. See output above for details.") @()
         Assert-Udp ($result.Status -eq 'Partial' -and $result.Message -like '*1 setting(s) could not be applied*') "A setting that failed is said ($($result.Message))"
         $result = & $run @('> Creating registry backup...', '> Removing selected apps for all users...', 'Removing Test.Clock', '> Disabling Bing...', '> Disabling tips...', 'All changes have been applied successfully!') @('Test.Other')
-        Assert-Udp ($result.Status -eq 'Success' -and $result.Message -like '*took care of 2 setting(s) and the apps you chose. UDP checked: these apps are gone.*') 'and only the last run in its log counts'
+        Assert-Udp ($result.Status -eq 'Success' -and $result.Message -like '*took care of 2 setting(s) and the * app(s) you chose (*). UDP checked: these apps are gone.*') 'and only the last run in its log counts'
         $result = & $run @('> Removing selected apps for all users...', 'Removing Test.Clock', 'All changes have been applied successfully!') @('Test.Clock')
         Assert-Udp ($result.Status -eq 'Partial' -and $result.Message -like '*1 app(s) are still there (Clock)*') 'An app that is still there is named, even when Win11Debloat reports success'
         $result = & $run @('> Removing selected apps for the current user...', 'Removing Test.Clock', 'All changes have been applied successfully!') @('Test.Clock')
@@ -512,19 +512,41 @@ try {
             Assert-Udp ($alone -eq 1 -and ($context.Sync.UninstalledNames -join ',') -eq 'Player') 'Uninstalled apps are counted and named, also without a run'
         }
 
-        $seen = @{ Updates = @(); Store = 41 }
+        $context = New-UdpTestContext
+        $app = { param($Id, $Name, $Package) [pscustomobject]@{ id = $Id; name = $Name; version = '1.0'; publisher = 'Maker'; package = $Package } }
+        $seen = @{ Updates = @(); Build = '26300.1'; Startup = @('OneDrive'); Date = $null
+            Programs = @((& $app 'HKLM64\Tool' 'Tool 1.0'), (& $app 'HKLM64\Old' 'Old program')); Store = @((& $app 'Store\Test.Notes_x' 'Notes' 'Test.Notes')) }
         function Get-UdpInstalledUpdates { param($Since) $seen.Updates }
-        function Get-UdpStartupEntryCount { 8 }
-        function Get-UdpDesktopProgramCount { 218 }
-        function Get-UdpStoreAppCount { $seen.Store }
-        $last = [pscustomobject]@{ after = [pscustomobject]@{ Taken = '2026-12-28T01:57:15'; StartupEntries = 8; DesktopPrograms = 218; StoreApps = 41 } }
-        $none = Get-UdpUpdateReview -LastRun $last
-        $seen.Updates = @([pscustomobject]@{ Title = '2027-01 Security Update (KB1)'; Date = [datetime]'2027-01-13T10:00' })
-        $same = Get-UdpUpdateReview -LastRun $last
-        $seen.Store = 43
-        $changed = Get-UdpUpdateReview -LastRun $last
-        Assert-Udp ($none -eq '' -and (Get-UdpUpdateReview -LastRun $null) -eq '' -and $same -like '*(KB1)*is the same as then.') 'Updates since the last report are listed'
-        Assert-Udp ($changed -like '*Store apps installed: 41 -> 43*This update possibly changed that.*') 'and what is different since then'
+        function Get-UdpWindowsBuild { $seen.Build }
+        function Get-UdpStartupEntryNames { $seen.Startup }
+        function Get-UdpInstalledPrograms { $seen.Programs }
+        function Get-UdpInstalledStoreApps { $seen.Store }
+        function Get-UdpStoreAppDate { param($Id) $seen.Date }
+        $last = [pscustomobject]@{ after = [pscustomobject]@{ Taken = (Get-Date).ToString('s') } }
+        $review = { Get-UdpUpdateReview -Context $context -LastRun $last }
+        $update = @([pscustomobject]@{ Title = '2027-01 Security Update (KB1)'; Date = (Get-Date).AddDays(10) })
+        Remove-Item -LiteralPath (Get-UdpReviewPath) -Force -ErrorAction SilentlyContinue
+        $seen.Updates = $update
+        $old = & $review
+        Save-UdpReviewList -Context $context
+        $same = & $review
+        $seen.Updates = @()
+        $none = & $review
+        Assert-Udp ($none -eq '' -and (Get-UdpUpdateReview -Context $context -LastRun $null) -eq '' -and $old -like '*(KB1)*From your next report on*' -and $same -like '*(KB1)*No app, program or startup entry came or went*') 'Updates since the last report are listed'
+        $seen.Build = '26300.2'
+        Assert-Udp ((& $review) -like '*from build 26300.1 to 26300.2*') 'also one that only had to wait for its restart'
+
+        $seen.Updates = $update
+        $seen.Date = $update[0].Date.AddHours(1)
+        $seen.Startup = @('OneDrive', 'Teams')
+        $seen.Programs = @((& $app 'HKLM64\Tool' 'Tool 1.2'))
+        $seen.Store += (& $app 'Store\MicrosoftWindows.Client.WebExperience_x' 'Windows Web Experience Pack' 'MicrosoftWindows.Client.WebExperience')
+        $seen.Store += (& $app 'Store\Microsoft.StartExperiencesApp_x' 'Start Experiences App' 'Microsoft.StartExperiencesApp')
+        $text = & $review
+        Assert-Udp ($text -like '*New since then: Widgets (possibly from 2027-01 Security Update (KB1))*Gone since then: Old program*Starts with Windows since then: Teams*' -and $text -notlike '*Tool*') 'with the names of what came and went, and the update it possibly came from'
+        $seen.Store = @()
+        Assert-Udp ((& $review) -notlike '*Gone since then*') 'When Windows does not list its apps, nothing is called gone'
+        Remove-Item -LiteralPath (Get-UdpReviewPath) -Force -ErrorAction SilentlyContinue
     }
 
     Test-UdpGroup 'Runs' 'What a step is doing' {

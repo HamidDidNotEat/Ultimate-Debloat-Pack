@@ -7,8 +7,14 @@ All notable changes to Ultimate Debloat Pack are listed here. The format follows
 ### Added
 
 - **The before/after report shows how much space restore points take**, because they can be the reason for less free space after a run.
-- **After Windows updates,** UDP's first page lists the updates since your last report, says whether the number of apps, programs and startup entries is different, and which update possibly changed it.
-- The last page names the apps that were uninstalled, not only how many.
+- **After Windows updates,** UDP's first page lists the updates since your last report, names the apps, programs and startup entries that came or went since then, and says which update an app possibly came from.
+- The last page names the apps that were uninstalled, and the result of Win11Debloat's own window names the ones you chose there.
+
+### Fixed
+
+- **Win11Debloat 2026.12.28:** UDP reads its new app list, so Copilot is handled as before and not offered as one of the apps to choose.
+- The last page counted the widgets as three apps, the first page as one. Now both count them as one.
+- The report counted empty leftovers of discontinued apps, such as Dev Home, as installed apps.
 
 ## [0.1.20] - 2026-12-28
 
