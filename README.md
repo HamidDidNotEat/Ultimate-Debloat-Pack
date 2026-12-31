@@ -80,6 +80,8 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\UDP.ps1 -RevertBrowser
 
 > [!NOTE]
 > This page describes the newest code. The start command installs the [latest release](https://github.com/HamidDidNotEat/Ultimate-Debloat-Pack/releases/latest), so what the [changelog](CHANGELOG.md) lists under *Unreleased* is not in it yet.
+>
+> **The newest code (0.1.21-test4) is a test version. It has not been tested on a real PC yet, so please use the latest release.**
 
 - **One app, one flow.** Every tool gets a page explaining what it does, what it changes, the risks and how to undo it. You choose; UDP runs everything in the right order.
 - **Official sources only.** Nothing third-party is bundled. Every tool is downloaded at run time from the address in [`config/tools.json`](config/tools.json).
@@ -297,6 +299,7 @@ Planned for the next `v0.1.x` releases:
 - [x] UDP shows itself at once, at the start and after the restart, and comes back in front when it needs you (v0.1.18)
 - [x] The next tools are prepared in the background while you work in the current one (v0.1.19)
 - [x] Put apps back, restoring the PC from UDP, instructions that stay on screen, downloads that survive a bad connection, and continuing a run after a restart (v0.1.20)
+- [ ] Every app Win11Debloat can remove in *Put apps back*, what Windows updates changed, and restore points in the report (v0.1.21, written, not tested on a real PC yet)
 
 See the [CHANGELOG](CHANGELOG.md) for what each release changed.
 

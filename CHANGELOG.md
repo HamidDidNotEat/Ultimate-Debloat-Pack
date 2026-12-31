@@ -4,8 +4,14 @@ All notable changes to Ultimate Debloat Pack are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.1.21-test4] - 2026-12-31 - NOT TESTED
+
+> **This is a test version, not tested on a real PC yet.** It passes UDP's own tests, but nobody has done a real run with it. Please use the [latest release](https://github.com/HamidDidNotEat/Ultimate-Debloat-Pack/releases/latest): the start command installs that one.
+
 ### Added
 
+- **Put apps back knows every app Win11Debloat can remove.** All 164 were checked against the Microsoft Store: UDP installs those that are still there, or opens their Store page where winget is not allowed to. *Show all apps* and the search also offer the ones that were removed before UDP kept a list.
+- **Apps that cannot come back are marked before they are removed.** The Store no longer offers some old apps, such as Maps, Paint 3D or Skype. UDP does not tick them any more, and names the ones on your PC before Win11Debloat's own window opens.
 - **The before/after report shows how much space restore points take**, because they can be the reason for less free space after a run.
 - **After Windows updates,** UDP's first page lists the updates since your last report, names the apps, programs and startup entries that came or went since then, and says which update an app possibly came from.
 - The last page names the apps that were uninstalled, and the result of Win11Debloat's own window names the ones you chose there.

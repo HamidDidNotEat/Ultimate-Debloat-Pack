@@ -507,6 +507,15 @@ if ($Online) {
         $offered = $text -like '*"PackageIdentifier"*'
         Assert-Udp ($offered -eq (-not $offer.App.storeOnly)) "$($offer.App.name): what apps.json says about winget and $($offer.Id) is right (winget offers it: $offered)"
     }
+    # The longer lists. Single apps come and go in the Store, so only a list that is out of date fails.
+    foreach ($list in @(@('moreApps', $true, 6), @('withdrawn', $false, 3))) {
+        $asked = @(foreach ($app in $context.Config.apps.($list[0])) { [pscustomobject]@{ App = $app; Answer = $client.GetAsync("https://storeedgefd.dsx.mp.microsoft.com/v9.0/packageManifests/$($app.store)?market=US") } })
+        $wrong = @(foreach ($offer in $asked) {
+                try { $text = $offer.Answer.GetAwaiter().GetResult().Content.ReadAsStringAsync().Result } catch { $text = '' }
+                if (($text -like '*"PackageIdentifier"*') -ne ($list[1] -and -not $offer.App.storeOnly)) { $offer.App.name }
+            })
+        Assert-Udp ($asked.Count -ge 20 -and $wrong.Count -le $list[2]) "apps.json, $($list[0]): $($asked.Count) apps, changed in the Store since: $(if ($wrong) { $wrong -join ', ' } else { 'none' })"
+    }
     foreach ($question in $questions) {
         $app = $question.App
         try { $answer = $question.Answer.GetAwaiter().GetResult(); $status = [int]$answer.StatusCode } catch { $status = $_.Exception.GetBaseException().Message }

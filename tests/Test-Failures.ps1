@@ -549,6 +549,29 @@ try {
         Remove-Item -LiteralPath (Get-UdpReviewPath) -Force -ErrorAction SilentlyContinue
     }
 
+    Test-UdpGroup 'Apps' 'Every app Win11Debloat can remove' {
+        $context = New-UdpTestContext
+        $context.Sync = New-UdpSync
+        $store = { param($Name, $Package) [pscustomobject]@{ id = "Store\${Package}_x"; name = $Name; version = '1.0'; publisher = 'Maker'; package = $Package; removed = '2026-12-31T10:00:00'; by = 'Win11Debloat' } }
+        $list = @{ Installed = @((& $store 'Calculator' 'Microsoft.WindowsCalculator')); Updated = '2026-12-31T10:00:00'
+            Removed = @((& $store 'Spotify Music' 'SpotifyAB.SpotifyMusic'), (& $store 'Candy Crush Saga' 'king.com.CandyCrushSaga'), (& $store 'Maps' 'Microsoft.WindowsMaps'), (& $store 'Something else' 'Vendor.Else')) }
+        function Read-UdpAppList { return $list }
+        function Get-UdpWingetPath { return 'winget.exe' }
+        $items = @(Get-UdpPutBackItems -Context $context)
+        $item = { param($Name) @($items | Where-Object { $_.Name -eq $Name })[0] }
+        Assert-Udp ((& $item 'Spotify Music').Way.Method -eq 'store' -and (& $item 'Spotify Music').Way.Id -eq '9NCBCSZSJRSB' -and (& $item 'Something else').Way.Family -eq 'Vendor.Else_x') 'A Store app of the list has its ID already, any other is looked up when it is put back'
+        Assert-Udp ((& $item 'Candy Crush Saga').Way.Method -eq 'page' -and (& $item 'Candy Crush Saga').Way.Page -like 'ms-windows-store://pdp/*') 'One that winget may not install opens its page in the Store'
+        Assert-Udp ((& $item 'Maps').Way.Method -eq 'page' -and (& $item 'Maps').Text -like '*does not offer it any more*' -and (& $item 'Maps').Way.PageLabel -eq 'Look for something similar') 'One the Store does not have any more says so'
+        $more = @($items | Where-Object { $_.More })
+        $names = @($items | ForEach-Object { $_.Name })
+        Assert-Udp ($more.Count -ge 50 -and @($more | Where-Object { $_.Name -in 'Spotify', 'Calculator' }).Count -eq 0 -and @($names | Group-Object | Where-Object { $_.Count -gt 1 }).Count -eq 0) "All others that are not on this PC are offered too, once each ($($more.Count))"
+
+        function Get-UdpStoreAppNames { return @('Microsoft.WindowsMaps', 'SpotifyAB.SpotifyMusic') }
+        $catalog = @([pscustomobject]@{ Ids = @('Microsoft.WindowsMaps'); Name = 'Maps'; Description = 'Maps'; Recommended = $true; Winget = $false }, [pscustomobject]@{ Ids = @('SpotifyAB.SpotifyMusic'); Name = 'Spotify'; Description = 'Music'; Recommended = $true; Winget = $false })
+        $found = @(Get-UdpWin11DebloatFoundApps -Catalog $catalog -Context $context)
+        Assert-Udp (-not $found[0].Checked -and $found[0].Description -like 'CANNOT COME BACK*' -and $found[1].Checked -and $found[1].Description -eq 'Music') 'Before the removal, an app that cannot come back is marked and not ticked'
+    }
+
     Test-UdpGroup 'Runs' 'What a step is doing' {
         $context = New-UdpTestContext
         $state = { $context.Sync.StepStates['browser'] }
@@ -1466,6 +1489,21 @@ try {
             foreach ($row in $p.Rows) { if ($row.Check -and $row.Item.Name -ne 'Calculator') { $row.Check.IsChecked = $true } }
             $c.FindBox.Text = 'calc'
             Assert-Udp ($c.PutBackButton.IsEnabled -and $c.PutBackButton.Content -eq 'Put back 2 apps' -and $c.RemovedCard.Visibility -eq 'Collapsed' -and $c.KnownCard.Visibility -eq 'Visible') 'Searching hides the other apps but keeps their ticks'
+
+            # Less common apps appear on demand.
+            $rare = & $item 'Rare app' 'store' $true
+            $rare | Add-Member -NotePropertyName More -NotePropertyValue $true
+            $rareRow = New-UdpPutBackRow -Item $rare
+            $p.Rows += $rareRow
+            [void]$c.KnownList.Children.Add($rareRow.Root)
+            $c.FindBox.Text = ''
+            Update-UdpPutBackFind
+            $hidden = "$($rareRow.Root.Visibility) $($c.MoreButton.Visibility) $($c.MoreButton.Content)"
+            $c.FindBox.Text = 'rare'
+            $searched = [string]$rareRow.Root.Visibility
+            $c.FindBox.Text = ''
+            & $press $c.MoreButton
+            Assert-Udp ($hidden -eq 'Collapsed Visible Show all apps (1 more)' -and $searched -eq 'Visible' -and $rareRow.Root.Visibility -eq 'Visible' -and $c.MoreButton.Visibility -eq 'Collapsed') 'Less common apps appear in a search or after "Show all apps"'
 
             $context.System.Internet = $false
             Update-UdpPutBackButton

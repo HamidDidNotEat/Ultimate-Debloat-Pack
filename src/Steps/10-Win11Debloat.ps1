@@ -132,7 +132,7 @@ function Get-UdpWin11DebloatAppsText {
     return @"
 Win11Debloat recommends removing these $Count apps. They are on this PC now. Untick the ones you want to keep.
 
-If you miss one later, start UDP again and click "Put apps back" on the first page. The Copilot app and the widgets are not in this list: they go with the recommended settings.
+If you miss one later, start UDP again and click "Put apps back" on the first page. The ones marked "cannot come back" are the exception, so they are not ticked. The Copilot app and the widgets are not in this list: they go with the recommended settings.
 "@
 }
 
@@ -217,13 +217,18 @@ function Get-UdpStoreAppNames {
 # The apps Win11Debloat recommends removing that are on this PC, found the way it finds them itself
 # (the id anywhere in the package name). Not the one it removes with winget, Copilot: that one goes
 # with the recommended settings in any case, so there is nothing to choose.
+# One that nobody could download again is not ticked.
 function Get-UdpWin11DebloatFoundApps {
-    param([object[]]$Catalog)
+    param([object[]]$Catalog, [hashtable]$Context)
     $installed = @(Get-UdpStoreAppNames)
     foreach ($app in $Catalog) {
         if (-not $app.Recommended -or $app.Winget) { continue }
         $ids = @($app.Ids | Where-Object { @($installed -like "*$_*").Count -gt 0 })
-        if ($ids.Count -gt 0) { [pscustomobject]@{ Ids = $ids; Name = $app.Name; Description = $app.Description; Checked = $true } }
+        if ($ids.Count -eq 0) { continue }
+        $description = $app.Description
+        $gone = $Context -and (Find-UdpWithdrawnApp -Context $Context -Packages $ids)
+        if ($gone) { $description = "CANNOT COME BACK: the Microsoft Store does not offer it any more. $description".Trim() }
+        [pscustomobject]@{ Ids = $ids; Name = $app.Name; Description = $description; Checked = (-not $gone) }
     }
 }
 
@@ -385,7 +390,7 @@ function Invoke-UdpWin11Debloat {
         try {
             $catalog = @(Get-UdpWin11DebloatCatalog -Context $Context -Release $release)
             $found = @()
-            if ($Options.RemoveDefaultApps -ne $false) { $found = @(Get-UdpWin11DebloatFoundApps -Catalog $catalog) }
+            if ($Options.RemoveDefaultApps -ne $false) { $found = @(Get-UdpWin11DebloatFoundApps -Catalog $catalog -Context $Context) }
         }
         catch {
             $catalog = @()
@@ -425,7 +430,11 @@ function Invoke-UdpWin11Debloat {
             return New-UdpStepResult -Status Success -Message "Dry run: Win11Debloat $($release.Tag) downloaded and checked; its window was not opened."
         }
 
-        $answer = Request-UdpDecision -Context $Context -Kind 'Briefing' -Title 'Win11Debloat' -Body (Get-UdpWin11DebloatBriefing) -Buttons @(
+        # Win11Debloat does not say which apps nobody could download again.
+        $body = Get-UdpWin11DebloatBriefing
+        try { $gone = @(Get-UdpInstalledStoreApps | ForEach-Object { (Find-UdpWithdrawnApp -Context $Context -Packages $_.package).name } | Where-Object { $_ } | Sort-Object -Unique) } catch { $gone = @() }
+        if ($gone.Count -gt 0) { $body = "> Careful with these apps on this PC: $($gone -join ', '). The Microsoft Store does not offer them any more, so they cannot come back. Leave them unticked if you use them.`r`n`r`n$body" }
+        $answer = Request-UdpDecision -Context $Context -Kind 'Briefing' -Title 'Win11Debloat' -Body $body -Buttons @(
             (New-UdpButton 'launch' 'Open Win11Debloat' -Primary),
             (New-UdpButton 'skip' 'Skip this step'))
         if ($answer -ne 'launch') { return New-UdpStepResult -Status Skipped -Message 'Skipped by you.' }
