@@ -189,6 +189,7 @@ function Complete-UdpReportMeasure {
         if ($r.RamSamples.Count -gt 0) { $ram = Get-UdpMedian -Values $r.RamSamples.ToArray() }
         $after = Get-UdpSnapshot -RamGB $ram
         Save-UdpReport -LastRun $r.LastRun -After $after | Out-Null
+        Save-UdpReviewList -Context $r.Context
         Show-UdpReportTable -Before $r.LastRun.before -After $after
         $r.Controls.MeasureAgainButton.Visibility = 'Visible'
         $r.Controls.MeasureAgainButton.IsEnabled = $true

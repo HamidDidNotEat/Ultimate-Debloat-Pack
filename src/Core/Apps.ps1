@@ -107,6 +107,25 @@ function Select-UdpCountedApps {
     }
 }
 
+# The empty packages with version 0.0.0.0 that Windows keeps in the place of some discontinued apps. They
+# can be removed, but there is nothing to put back. Their own names can be wrong, so the name comes from
+# the package: Microsoft.Windows.DevHome is "Dev Home".
+function Get-UdpEmptyApps {
+    foreach ($app in @(Get-UdpInstalledStoreApps)) {
+        if ($app.version -eq '0.0.0.0') { ([string]$app.package -replace '^.*\.', '') -creplace '([a-z])([A-Z])', '$1 $2' }
+    }
+}
+
+# The name people know: the widgets, for example, are three packages with other names.
+function Get-UdpShownAppName {
+    param([Parameter(Mandatory)][hashtable]$Context, [Parameter(Mandatory)]$App)
+    foreach ($known in $Context.Config.apps.apps) {
+        if (-not $known.showName -or -not $App.package) { continue }
+        if (@($known.packages) -contains $App.package -or ($known.parts -and $known.parts.PSObject.Properties[[string]$App.package])) { return [string]$known.name }
+    }
+    return [string]$App.name
+}
+
 # Both lists. A list that could not be read is $null, never empty: an empty one would mean that
 # everything was uninstalled.
 function Get-UdpInstalledApps {
@@ -343,6 +362,11 @@ function Invoke-UdpAppWatch {
         catch { Write-UdpLog "Windows does not list its restore points: $($_.Exception.Message)" -Level Detail }
     }
     Update-UdpAppList -Context $Context -By $By | Out-Null
+    if ($Context.Sync) {
+        try { $Context.Sync.UpdateReview = Get-UdpUpdateReview -Context $Context -LastRun (Get-UdpState).LastRun }
+        catch { Write-UdpLog "UDP could not compare the PC with the last report: $($_.Exception.Message)" -Level Detail }
+        if ($Context.Sync.UpdateReview) { Write-UdpLog $Context.Sync.UpdateReview -Level Info }
+    }
     # After the look, because winget can take a while the first time it runs on a PC.
     $ids = Get-UdpWingetIds -Version ([string]$Context.System.WingetVersion)
     if ($ids) { Set-UdpAppWingetIds -Context $Context -Ids $ids }

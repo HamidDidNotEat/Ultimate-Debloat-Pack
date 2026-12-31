@@ -4,6 +4,24 @@ All notable changes to Ultimate Debloat Pack are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.1.21-test4] - 2026-12-31 - NOT TESTED
+
+> **This is a test version, not tested on a real PC yet.** It passes UDP's own tests, but nobody has done a real run with it. Please use the [latest release](https://github.com/HamidDidNotEat/Ultimate-Debloat-Pack/releases/latest): the start command installs that one.
+
+### Added
+
+- **Put apps back knows every app Win11Debloat can remove.** All 164 were checked against the Microsoft Store: UDP installs those that are still there, or opens their Store page where winget is not allowed to. *Show all apps* and the search also offer the ones that were removed before UDP kept a list.
+- **Apps that cannot come back are marked before they are removed.** The Store no longer offers some old apps, such as Maps, Paint 3D or Skype. UDP does not tick them any more, and names the ones on your PC before Win11Debloat's own window opens.
+- **The before/after report shows how much space restore points take**, because they can be the reason for less free space after a run.
+- **After Windows updates,** UDP's first page lists the updates since your last report, names the apps, programs and startup entries that came or went since then, and says which update an app possibly came from.
+- The last page names the apps that were uninstalled, and the result of Win11Debloat's own window names the ones you chose there.
+
+### Fixed
+
+- **Win11Debloat 2026.12.28:** UDP reads its new app list, so Copilot is handled as before and not offered as one of the apps to choose.
+- **UDP's last page did not match what Win11Debloat had said,** because Win11Debloat counts every part of the widgets and also empty leftovers such as Dev Home. The last page now names them, so the numbers add up, and it counts like the first page.
+- The report counted empty leftovers of discontinued apps, such as Dev Home, as installed apps.
+
 ## [0.1.20] - 2026-12-28
 
 The biggest update so far. You can go back: *Restore this PC* undoes everything, *Put apps back* returns single apps. The instructions stay on screen while you work, every step says what it is doing, and many of the failures that seemed random are fixed.

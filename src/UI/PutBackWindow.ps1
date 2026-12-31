@@ -12,7 +12,7 @@ function New-UdpPutBackWindow {
     $controls = @{}
     foreach ($name in 'Logo', 'TitleText', 'Subtitle', 'StatusText', 'CloseButton', 'ListButton', 'PutBackButton', 'ActivityBox', 'ActivityText',
         'ActivityProgress', 'ActivityButton', 'FindPanel', 'FindBox', 'Scroll', 'WarningBox', 'WarningText', 'WarningButton', 'WaitBox', 'ListPanel',
-        'RemovedCard', 'RemovedNote', 'RemovedList', 'KnownCard', 'KnownList', 'RunCard', 'RunList') {
+        'RemovedCard', 'RemovedNote', 'RemovedList', 'KnownCard', 'KnownList', 'MoreButton', 'RunCard', 'RunList') {
         $controls[$name] = $window.FindName($name)
     }
     Set-UdpWindowLogo -Window $window -Image $controls.Logo -Root $Context.Root
@@ -34,6 +34,7 @@ function New-UdpPutBackWindow {
     $controls.PutBackButton.Add_Click({ Start-UdpPutBack })
     $controls.ListButton.Add_Click({ Show-UdpPutBackList })
     $controls.FindBox.Add_TextChanged({ Update-UdpPutBackFind })
+    $controls.MoreButton.Add_Click({ $script:UdpPutBack.ShowAll = $true; Update-UdpPutBackFind })
     $controls.WarningButton.Add_Click({ Open-UdpPutBackPage -Address ($script:UdpPutBack.Context.Config.apps.storePages.product -f '9NBLGGH4NNS1') })
     $controls.ActivityButton.Add_Click({ $script:UdpPutBack.Sync.ActivityClicked = [string]$this.Tag })
     $window.Add_Closing({ param($sender, $eventArgs) $eventArgs.Cancel = -not (Test-UdpPutBackCanClose) })
@@ -95,6 +96,7 @@ function Show-UdpPutBackList {
     $p = $script:UdpPutBack
     $c = $p.Controls
     $p.Mode = 'list'
+    $p.ShowAll = $false
     $p.Problem = ''
     $items = @()
     try { $items = @(Get-UdpPutBackItems -Context $p.Context) }
@@ -124,16 +126,21 @@ function Show-UdpPutBackList {
     Update-UdpPutBackButton
 }
 
-# Shows only the apps whose name or text has what was typed.
+# Shows only the apps whose name or text has what was typed. The less common ones appear after "Show
+# all apps" or in a search.
 function Update-UdpPutBackFind {
     $p = $script:UdpPutBack
     $c = $p.Controls
     $find = $c.FindBox.Text.Trim()
     $seen = @{ $false = 0; $true = 0 }
     foreach ($row in $p.Rows) {
-        $fits = (-not $find -or "$($row.Item.Name) $($row.Item.Text)".IndexOf($find, [StringComparison]::CurrentCultureIgnoreCase) -ge 0)
+        $wanted = -not $row.Item.More -or $p.ShowAll -or $find
+        $fits = $wanted -and (-not $find -or "$($row.Item.Name) $($row.Item.Text)".IndexOf($find, [StringComparison]::CurrentCultureIgnoreCase) -ge 0)
         if ($fits) { $row.Root.Visibility = 'Visible'; $seen[[bool]$row.Item.Known]++ } else { $row.Root.Visibility = 'Collapsed' }
     }
+    $more = @($p.Rows | Where-Object { $_.Item.More }).Count
+    $c.MoreButton.Content = "Show all apps ($more more)"
+    if ($more -gt 0 -and -not $p.ShowAll -and -not $find) { $c.MoreButton.Visibility = 'Visible' } else { $c.MoreButton.Visibility = 'Collapsed' }
     # The first card also says when there is nothing in it, but not in the middle of a search.
     if ($seen[$false] -gt 0 -or -not $find) { $c.RemovedCard.Visibility = 'Visible' } else { $c.RemovedCard.Visibility = 'Collapsed' }
     if ($seen[$true] -gt 0) { $c.KnownCard.Visibility = 'Visible' } else { $c.KnownCard.Visibility = 'Collapsed' }

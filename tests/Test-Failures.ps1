@@ -375,7 +375,7 @@ try {
         $result = & $run @('> Removing selected apps for all users...', 'Removing Test.Clock', '> Disabling Bing...', "L'op$([char]0xE9)ration a r$([char]0xE9)ussi.", "AVERTISSEMENT : 1 feature change(s) failed. See output above for details.") @()
         Assert-Udp ($result.Status -eq 'Partial' -and $result.Message -like '*1 setting(s) could not be applied*') "A setting that failed is said ($($result.Message))"
         $result = & $run @('> Creating registry backup...', '> Removing selected apps for all users...', 'Removing Test.Clock', '> Disabling Bing...', '> Disabling tips...', 'All changes have been applied successfully!') @('Test.Other')
-        Assert-Udp ($result.Status -eq 'Success' -and $result.Message -like '*took care of 2 setting(s) and the apps you chose. UDP checked: these apps are gone.*') 'and only the last run in its log counts'
+        Assert-Udp ($result.Status -eq 'Success' -and $result.Message -like '*took care of 2 setting(s) and the * app(s) you chose (*). UDP checked: these apps are gone.*') 'and only the last run in its log counts'
         $result = & $run @('> Removing selected apps for all users...', 'Removing Test.Clock', 'All changes have been applied successfully!') @('Test.Clock')
         Assert-Udp ($result.Status -eq 'Partial' -and $result.Message -like '*1 app(s) are still there (Clock)*') 'An app that is still there is named, even when Win11Debloat reports success'
         $result = & $run @('> Removing selected apps for the current user...', 'Removing Test.Clock', 'All changes have been applied successfully!') @('Test.Clock')
@@ -494,6 +494,82 @@ try {
         $context.DryRun = $true
         [void](& $recovery @())
         Assert-Udp ($seen.Runs.Count -eq 0) 'A dry run does not restart the PC either'
+    }
+
+    Test-UdpGroup 'Runs' 'The report, and Windows updates after it' {
+        $before = @{ Processes = 5; FreeDiskGB = 159.6; RestorePointsGB = 0.5 }
+        $rows = @(Get-UdpReportRows -Before $before -After @{ Processes = 5; FreeDiskGB = 157.1; RestorePointsGB = 2.9 })
+        Assert-Udp ($rows.Count -eq 3 -and $rows[2].Change -like '+2.4 GB*' -and $null -eq $rows[2].Better) 'The report shows what restore points take, neither good nor bad'
+        Assert-Udp (@(Get-UdpReportRows -Before @{ Processes = 5 } -After $before).Count -eq 1) 'What an older UDP did not measure is left out'
+
+        & {
+            function Update-UdpAppList { [pscustomobject]@{ name = 'Player' } }
+            $context = New-UdpTestContext
+            $context.Sync = $null
+            $alone = Save-UdpUninstalledApps -Context $context -By 'the restart'
+            $context.Sync = New-UdpSync
+            [void](Save-UdpUninstalledApps -Context $context -By 'Win11Debloat')
+            Assert-Udp ($alone -eq 1 -and ($context.Sync.UninstalledNames -join ',') -eq 'Player') 'Uninstalled apps are counted and named, also without a run'
+        }
+
+        $context = New-UdpTestContext
+        $app = { param($Id, $Name, $Package) [pscustomobject]@{ id = $Id; name = $Name; version = '1.0'; publisher = 'Maker'; package = $Package } }
+        $seen = @{ Updates = @(); Build = '26300.1'; Startup = @('OneDrive'); Date = $null
+            Programs = @((& $app 'HKLM64\Tool' 'Tool 1.0'), (& $app 'HKLM64\Old' 'Old program')); Store = @((& $app 'Store\Test.Notes_x' 'Notes' 'Test.Notes')) }
+        function Get-UdpInstalledUpdates { param($Since) $seen.Updates }
+        function Get-UdpWindowsBuild { $seen.Build }
+        function Get-UdpStartupEntryNames { $seen.Startup }
+        function Get-UdpInstalledPrograms { $seen.Programs }
+        function Get-UdpInstalledStoreApps { $seen.Store }
+        function Get-UdpStoreAppDate { param($Id) $seen.Date }
+        $last = [pscustomobject]@{ after = [pscustomobject]@{ Taken = (Get-Date).ToString('s') } }
+        $review = { Get-UdpUpdateReview -Context $context -LastRun $last }
+        $update = @([pscustomobject]@{ Title = '2027-01 Security Update (KB1)'; Date = (Get-Date).AddDays(10) })
+        Remove-Item -LiteralPath (Get-UdpReviewPath) -Force -ErrorAction SilentlyContinue
+        $seen.Updates = $update
+        $old = & $review
+        Save-UdpReviewList -Context $context
+        $same = & $review
+        $seen.Updates = @()
+        $none = & $review
+        Assert-Udp ($none -eq '' -and (Get-UdpUpdateReview -Context $context -LastRun $null) -eq '' -and $old -like '*(KB1)*From your next report on*' -and $same -like '*(KB1)*No app, program or startup entry came or went*') 'Updates since the last report are listed'
+        $seen.Build = '26300.2'
+        Assert-Udp ((& $review) -like '*from build 26300.1 to 26300.2*') 'also one that only had to wait for its restart'
+
+        $seen.Updates = $update
+        $seen.Date = $update[0].Date.AddHours(1)
+        $seen.Startup = @('OneDrive', 'Teams')
+        $seen.Programs = @((& $app 'HKLM64\Tool' 'Tool 1.2'))
+        $seen.Store += (& $app 'Store\MicrosoftWindows.Client.WebExperience_x' 'Windows Web Experience Pack' 'MicrosoftWindows.Client.WebExperience')
+        $seen.Store += (& $app 'Store\Microsoft.StartExperiencesApp_x' 'Start Experiences App' 'Microsoft.StartExperiencesApp')
+        $text = & $review
+        Assert-Udp ($text -like '*New since then: Widgets (possibly from 2027-01 Security Update (KB1))*Gone since then: Old program*Starts with Windows since then: Teams*' -and $text -notlike '*Tool*') 'with the names of what came and went, and the update it possibly came from'
+        $seen.Store = @()
+        Assert-Udp ((& $review) -notlike '*Gone since then*') 'When Windows does not list its apps, nothing is called gone'
+        Remove-Item -LiteralPath (Get-UdpReviewPath) -Force -ErrorAction SilentlyContinue
+    }
+
+    Test-UdpGroup 'Apps' 'Every app Win11Debloat can remove' {
+        $context = New-UdpTestContext
+        $context.Sync = New-UdpSync
+        $store = { param($Name, $Package) [pscustomobject]@{ id = "Store\${Package}_x"; name = $Name; version = '1.0'; publisher = 'Maker'; package = $Package; removed = '2026-12-31T10:00:00'; by = 'Win11Debloat' } }
+        $list = @{ Installed = @((& $store 'Calculator' 'Microsoft.WindowsCalculator')); Updated = '2026-12-31T10:00:00'
+            Removed = @((& $store 'Spotify Music' 'SpotifyAB.SpotifyMusic'), (& $store 'Candy Crush Saga' 'king.com.CandyCrushSaga'), (& $store 'Maps' 'Microsoft.WindowsMaps'), (& $store 'Something else' 'Vendor.Else')) }
+        function Read-UdpAppList { return $list }
+        function Get-UdpWingetPath { return 'winget.exe' }
+        $items = @(Get-UdpPutBackItems -Context $context)
+        $item = { param($Name) @($items | Where-Object { $_.Name -eq $Name })[0] }
+        Assert-Udp ((& $item 'Spotify Music').Way.Method -eq 'store' -and (& $item 'Spotify Music').Way.Id -eq '9NCBCSZSJRSB' -and (& $item 'Something else').Way.Family -eq 'Vendor.Else_x') 'A Store app of the list has its ID already, any other is looked up when it is put back'
+        Assert-Udp ((& $item 'Candy Crush Saga').Way.Method -eq 'page' -and (& $item 'Candy Crush Saga').Way.Page -like 'ms-windows-store://pdp/*') 'One that winget may not install opens its page in the Store'
+        Assert-Udp ((& $item 'Maps').Way.Method -eq 'page' -and (& $item 'Maps').Text -like '*does not offer it any more*' -and (& $item 'Maps').Way.PageLabel -eq 'Look for something similar') 'One the Store does not have any more says so'
+        $more = @($items | Where-Object { $_.More })
+        $names = @($items | ForEach-Object { $_.Name })
+        Assert-Udp ($more.Count -ge 50 -and @($more | Where-Object { $_.Name -in 'Spotify', 'Calculator' }).Count -eq 0 -and @($names | Group-Object | Where-Object { $_.Count -gt 1 }).Count -eq 0) "All others that are not on this PC are offered too, once each ($($more.Count))"
+
+        function Get-UdpStoreAppNames { return @('Microsoft.WindowsMaps', 'SpotifyAB.SpotifyMusic') }
+        $catalog = @([pscustomobject]@{ Ids = @('Microsoft.WindowsMaps'); Name = 'Maps'; Description = 'Maps'; Recommended = $true; Winget = $false }, [pscustomobject]@{ Ids = @('SpotifyAB.SpotifyMusic'); Name = 'Spotify'; Description = 'Music'; Recommended = $true; Winget = $false })
+        $found = @(Get-UdpWin11DebloatFoundApps -Catalog $catalog -Context $context)
+        Assert-Udp (-not $found[0].Checked -and $found[0].Description -like 'CANNOT COME BACK*' -and $found[1].Checked -and $found[1].Description -eq 'Music') 'Before the removal, an app that cannot come back is marked and not ticked'
     }
 
     Test-UdpGroup 'Runs' 'What a step is doing' {
@@ -1370,6 +1446,16 @@ try {
             $window.Close()
 
             $context.Sync.Results = @([pscustomobject]@{ Id = 'bcu'; Name = 'BCU'; Status = 'Success'; Message = 'done' })
+            # Win11Debloat said 5: one app, the widgets in three parts, and an empty leftover.
+            $context.Sync.Uninstalled = 4
+            $context.Sync.UninstalledNames = @('Widgets', 'Sticky Notes', 'Widgets', 'Widgets')
+            $context.Sync.EmptyApps = @('Dev Home')
+            Show-UdpFinishPage
+            Assert-Udp ((Get-UdpPageControl 'finish' 'UninstalledText').Text -like '2 apps were uninstalled.*: Sticky Notes, Widgets (3 parts). Also removed: Dev Home, *nothing to put back.') 'The last page adds up with what Win11Debloat said'
+            $null = & {
+                function Get-UdpInstalledStoreApps { [pscustomobject]@{ package = 'Microsoft.Windows.DevHome'; name = 'Power Automate'; version = '0.0.0.0' }; [pscustomobject]@{ package = 'A.B'; name = 'B'; version = '1.0' } }
+                Assert-Udp ((@(Get-UdpEmptyApps) -join ',') -eq 'Dev Home') 'An empty leftover is called by its real name'
+            }
             $context.Sync.RestoreLost = $true
             Show-UdpFinishPage
             Assert-Udp ((Get-UdpPageControl 'finish' 'RestoreLostBox').Visibility -eq 'Visible') 'The last page warns when Windows has deleted the restore point already'
@@ -1403,6 +1489,21 @@ try {
             foreach ($row in $p.Rows) { if ($row.Check -and $row.Item.Name -ne 'Calculator') { $row.Check.IsChecked = $true } }
             $c.FindBox.Text = 'calc'
             Assert-Udp ($c.PutBackButton.IsEnabled -and $c.PutBackButton.Content -eq 'Put back 2 apps' -and $c.RemovedCard.Visibility -eq 'Collapsed' -and $c.KnownCard.Visibility -eq 'Visible') 'Searching hides the other apps but keeps their ticks'
+
+            # Less common apps appear on demand.
+            $rare = & $item 'Rare app' 'store' $true
+            $rare | Add-Member -NotePropertyName More -NotePropertyValue $true
+            $rareRow = New-UdpPutBackRow -Item $rare
+            $p.Rows += $rareRow
+            [void]$c.KnownList.Children.Add($rareRow.Root)
+            $c.FindBox.Text = ''
+            Update-UdpPutBackFind
+            $hidden = "$($rareRow.Root.Visibility) $($c.MoreButton.Visibility) $($c.MoreButton.Content)"
+            $c.FindBox.Text = 'rare'
+            $searched = [string]$rareRow.Root.Visibility
+            $c.FindBox.Text = ''
+            & $press $c.MoreButton
+            Assert-Udp ($hidden -eq 'Collapsed Visible Show all apps (1 more)' -and $searched -eq 'Visible' -and $rareRow.Root.Visibility -eq 'Visible' -and $c.MoreButton.Visibility -eq 'Collapsed') 'Less common apps appear in a search or after "Show all apps"'
 
             $context.System.Internet = $false
             Update-UdpPutBackButton

@@ -64,6 +64,8 @@ foreach ($folder in 'src\Core', 'src\Steps') {
 }
 
 $workDir = Join-Path $env:TEMP 'UDP-test'
+# Left behind by a test run that was cut off.
+if (Test-Path -LiteralPath $workDir) { Remove-Item -LiteralPath $workDir -Recurse -Force }
 $context = @{ Root = $root; DryRun = $true; WorkDir = $workDir; Sync = $null; Quiet = $true }
 Set-UdpLogContext -Context $context
 New-Item -ItemType Directory -Path $workDir -Force | Out-Null
@@ -187,7 +189,7 @@ Assert-Udp ((Get-UdpSnapshot -RamGB 3.456).RamUsedGB -eq 3.46) 'Snapshot keeps a
 $snapshot = Get-UdpSnapshot -RamSamples 2
 Assert-Udp ($snapshot.Processes -gt 0 -and $snapshot.RamUsedGB -gt 0 -and $snapshot.DesktopPrograms -gt 0) "Snapshot measures this PC ($($snapshot.Processes) processes, $($snapshot.RamUsedGB) GB, $($snapshot.StartupEntries) startup entries, $($snapshot.StoreApps) Store apps)"
 $rows = @(Get-UdpReportRows -Before $snapshot -After $snapshot)
-Assert-Udp ($rows.Count -eq 7 -and @($rows | Where-Object { $_.Change -ne 'no change' }).Count -eq 0) 'Report rows compare every metric'
+Assert-Udp ($rows.Count -in 7, 8 -and @($rows | Where-Object { $_.Change -ne 'no change' }).Count -eq 0) 'Report rows compare every metric'
 $edgeShortcuts = @(Get-UdpEdgeShortcuts)
 Assert-Udp (@($edgeShortcuts | Where-Object { $_ -notlike '*.lnk' }).Count -eq 0) "Get-UdpEdgeShortcuts only returns shortcuts ($($edgeShortcuts.Count) found)"
 Assert-Udp ((Test-UdpEdgeRedirectLeftover) -is [bool]) "Test-UdpEdgeRedirectLeftover returns true or false ($(Test-UdpEdgeRedirectLeftover))"
@@ -441,9 +443,9 @@ if ($Online) {
     $copilot = @($recommended | Where-Object { $_.Winget })[0]
     $outcome = & {
         function Get-UdpStoreAppNames { return @() }
-        Get-UdpWin11DebloatOutcome -Context $context -Catalog $recommended -Lines @("Removing $($copilot.Ids[0])", ($chrome.WingetAllUsersUninstallDeferred -f $copilot.Ids[0])) -AppIds @()
+        Get-UdpWin11DebloatOutcome -Context $context -Catalog $recommended -Lines @("Removing $($copilot.Ids[-1])", ($chrome.WingetAllUsersUninstallDeferred -f $copilot.Ids[-1])) -AppIds @()
     }
-    Assert-Udp (($outcome.Later -join ',') -eq 'Microsoft Copilot') "Win11Debloat $($release.Tag): UDP notices an app that goes at the next sign-in"
+    Assert-Udp (($outcome.Later -join ',') -eq 'Microsoft Copilot' -and $outcome.Left.Count -eq 0) "Win11Debloat $($release.Tag): UDP notices an app that goes at the next sign-in"
     $presets = ([System.IO.File]::ReadAllText((Join-Path $release.Root 'Config\DefaultSettings.json')) | ConvertFrom-Json).Settings
     Assert-Udp (@($presets | Where-Object { $_.Value -and $_.Name -in 'DisableCopilot', 'DisableWidgets' }).Count -eq 2) "Win11Debloat $($release.Tag): Copilot and the widgets go with its recommended settings"
 
@@ -504,6 +506,15 @@ if ($Online) {
         try { $text = $offer.Answer.GetAwaiter().GetResult().Content.ReadAsStringAsync().Result } catch { $text = '' }
         $offered = $text -like '*"PackageIdentifier"*'
         Assert-Udp ($offered -eq (-not $offer.App.storeOnly)) "$($offer.App.name): what apps.json says about winget and $($offer.Id) is right (winget offers it: $offered)"
+    }
+    # The longer lists. Single apps come and go in the Store, so only a list that is out of date fails.
+    foreach ($list in @(@('moreApps', $true, 6), @('withdrawn', $false, 3))) {
+        $asked = @(foreach ($app in $context.Config.apps.($list[0])) { [pscustomobject]@{ App = $app; Answer = $client.GetAsync("https://storeedgefd.dsx.mp.microsoft.com/v9.0/packageManifests/$($app.store)?market=US") } })
+        $wrong = @(foreach ($offer in $asked) {
+                try { $text = $offer.Answer.GetAwaiter().GetResult().Content.ReadAsStringAsync().Result } catch { $text = '' }
+                if (($text -like '*"PackageIdentifier"*') -ne ($list[1] -and -not $offer.App.storeOnly)) { $offer.App.name }
+            })
+        Assert-Udp ($asked.Count -ge 20 -and $wrong.Count -le $list[2]) "apps.json, $($list[0]): $($asked.Count) apps, changed in the Store since: $(if ($wrong) { $wrong -join ', ' } else { 'none' })"
     }
     foreach ($question in $questions) {
         $app = $question.App
