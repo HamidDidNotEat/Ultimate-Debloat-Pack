@@ -14,9 +14,7 @@ UDP looks at the installed apps when it opens, before a run, after every step an
 - An update is not an uninstall. An app that is back leaves the list by itself.
 - UDP does not notice Windows features you turn off, or programs that have no entry in *Settings > Apps*.
 
-**Not in the list?** shows common apps that are not on this PC, such as Microsoft 365, OneNote, the Microsoft Store, OneDrive, Teams, WebView2, the Visual C++ runtimes, or the Xbox parts that games need. They help when something was uninstalled before UDP kept a list. **Show all apps** and the search add every other app that [Win11Debloat](win11debloat.md) can remove and the Store still has.
-
-**Some apps cannot come back.** The Microsoft Store does not offer them any more, for example Maps, Paint 3D, 3D Viewer, Skype or the old MSN apps, so nobody can download them again. UDP marks them before they are removed and does not tick them. Before Win11Debloat's own window opens, UDP names the ones that are on your PC.
+**Not in the list?** shows common apps that are not on this PC, such as Microsoft 365, OneNote, the Microsoft Store, OneDrive, Teams, WebView2, the Visual C++ runtimes, or the Xbox parts that games need. They help when something was uninstalled before UDP kept a list.
 
 ## Where the apps come from
 

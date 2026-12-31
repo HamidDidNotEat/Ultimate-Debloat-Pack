@@ -18,37 +18,19 @@ $script:UdpReportMetrics = @(
     @{ Key = 'DesktopPrograms'; Label = 'Desktop programs installed'; LowerIsBetter = $true; Decimals = 0; Unit = '' }
     @{ Key = 'StoreApps'; Label = 'Store apps installed'; LowerIsBetter = $true; Decimals = 0; Unit = '' }
     @{ Key = 'FreeDiskGB'; Label = 'Free space on the system drive'; LowerIsBetter = $false; Decimals = 1; Unit = ' GB' }
-    # Explains why there can be less free space after a run. No better or worse: it is your way back.
-    @{ Key = 'RestorePointsGB'; Label = 'Of that drive, used by restore points'; LowerIsBetter = $null; Decimals = 1; Unit = ' GB' }
 )
 
-# The space all restore points take on the system drive. Nothing when Windows does not say.
-function Get-UdpRestorePointsGB {
-    try {
-        $volume = Get-CimInstance -ClassName Win32_Volume -Filter "DriveLetter = '$env:SystemDrive'" -ErrorAction Stop
-        $bytes = [double]0
-        foreach ($storage in @(Get-CimInstance -ClassName Win32_ShadowStorage -ErrorAction Stop)) {
-            if ($storage.DiffVolume.DeviceID -eq $volume.DeviceID) { $bytes += [double]$storage.AllocatedSpace }
-        }
-        return [math]::Round($bytes / 1GB, 2)
-    }
-    catch { return $null }
-}
-
-# What starts with Windows, by name.
-function Get-UdpStartupEntryNames {
+function Get-UdpStartupEntryCount {
+    $count = 0
     $skip = @('PSPath', 'PSParentPath', 'PSChildName', 'PSDrive', 'PSProvider')
     foreach ($key in 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Run', 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Run', 'HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Run') {
         $values = Get-ItemProperty -Path $key -ErrorAction SilentlyContinue
-        if ($values) { $values.PSObject.Properties | Where-Object { $skip -notcontains $_.Name } | ForEach-Object { $_.Name } }
+        if ($values) { $count += @($values.PSObject.Properties | Where-Object { $skip -notcontains $_.Name }).Count }
     }
     foreach ($folder in [Environment]::GetFolderPath('Startup'), [Environment]::GetFolderPath('CommonStartup')) {
-        if ($folder) { Get-ChildItem -LiteralPath $folder -File -ErrorAction SilentlyContinue | Where-Object { $_.Name -ne 'desktop.ini' } | ForEach-Object { $_.BaseName } }
+        if ($folder) { $count += @(Get-ChildItem -LiteralPath $folder -File -ErrorAction SilentlyContinue | Where-Object { $_.Name -ne 'desktop.ini' }).Count }
     }
-}
-
-function Get-UdpStartupEntryCount {
-    return @(Get-UdpStartupEntryNames).Count
+    return $count
 }
 
 function Get-UdpDesktopProgramCount {
@@ -65,11 +47,10 @@ function Get-UdpDesktopProgramCount {
 }
 
 function Get-UdpStoreAppCount {
-    # Apps from the Store (not frameworks, Windows system components or the empty package 0.0.0.0 that
-    # Windows keeps in the place of some discontinued apps), for all users when allowed.
+    # Apps from the Store (not frameworks or Windows system components), for all users when allowed.
     try { $packages = @(Get-AppxPackage -AllUsers -PackageTypeFilter Main -ErrorAction Stop) }
     catch { $packages = @(Get-AppxPackage -PackageTypeFilter Main -ErrorAction SilentlyContinue) }
-    return @($packages | Where-Object { -not $_.IsFramework -and [string]$_.SignatureKind -eq 'Store' -and [string]$_.Version -ne '0.0.0.0' } | ForEach-Object { $_.Name } | Sort-Object -Unique).Count
+    return @($packages | Where-Object { -not $_.IsFramework -and [string]$_.SignatureKind -eq 'Store' } | ForEach-Object { $_.Name } | Sort-Object -Unique).Count
 }
 
 # RAM in use as Task Manager shows it: total memory minus available memory (free and standby)
@@ -138,7 +119,6 @@ function Get-UdpSnapshot {
         DesktopPrograms = Get-UdpDesktopProgramCount
         StoreApps       = Get-UdpStoreAppCount
         FreeDiskGB      = [math]::Round([double]$drive.FreeSpace / 1GB, 2)
-        RestorePointsGB = Get-UdpRestorePointsGB
     }
 }
 
@@ -177,12 +157,10 @@ function Get-UdpReportRows {
     param($Before, $After)
     $rows = @()
     foreach ($metric in $script:UdpReportMetrics) {
-        # Not measured, for example by an older version of UDP.
-        if ($null -eq $Before.($metric.Key) -or $null -eq $After.($metric.Key)) { continue }
         $b = [double]$Before.($metric.Key)
         $a = [double]$After.($metric.Key)
         $better = $null
-        if ([math]::Round($a - $b, $metric.Decimals) -ne 0 -and $null -ne $metric.LowerIsBetter) { $better = (($a -lt $b) -eq $metric.LowerIsBetter) }
+        if ([math]::Round($a - $b, $metric.Decimals) -ne 0) { $better = (($a -lt $b) -eq $metric.LowerIsBetter) }
         $rows += [pscustomobject]@{
             Label  = $metric.Label
             Before = Format-UdpReportValue -Value $b -Decimals $metric.Decimals -Unit $metric.Unit

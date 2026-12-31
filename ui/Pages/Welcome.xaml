@@ -6,10 +6,6 @@
         <TextBlock Style="{StaticResource PageSubtitle}"
                    Text="UDP runs a set of well-known debloat and privacy tools for you, one after another, from their official sources. Each page explains one tool and lets you choose what it does."/>
 
-        <Border x:Name="UpdateBox" Style="{StaticResource InfoBox}" Margin="0,0,0,10" Visibility="Collapsed">
-            <TextBlock x:Name="UpdateText" Style="{StaticResource Body}" Margin="0"/>
-        </Border>
-
         <Border Style="{StaticResource InfoBox}" Margin="0,0,0,10">
             <Grid>
                 <Grid.ColumnDefinitions>

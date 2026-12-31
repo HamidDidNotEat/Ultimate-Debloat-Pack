@@ -132,7 +132,7 @@ function Get-UdpWin11DebloatAppsText {
     return @"
 Win11Debloat recommends removing these $Count apps. They are on this PC now. Untick the ones you want to keep.
 
-If you miss one later, start UDP again and click "Put apps back" on the first page. The ones marked "cannot come back" are the exception, so they are not ticked. The Copilot app and the widgets are not in this list: they go with the recommended settings.
+If you miss one later, start UDP again and click "Put apps back" on the first page. The Copilot app and the widgets are not in this list: they go with the recommended settings.
 "@
 }
 
@@ -191,9 +191,7 @@ function Get-UdpWin11DebloatCatalog {
             $name = [string]$text.Value.FriendlyName
             $description = [string]$text.Value.Description
         }
-        # Since 2026.12.28 it names the function that removes the app, before that the method.
-        $winget = $entry.RemovalMethod -eq 'WinGet' -or ($entry.RemovalFunction -and $entry.RemovalFunction -ne 'Remove-AppxApp')
-        $catalog += [pscustomobject]@{ Ids = $ids; Name = $name; Description = $description; Recommended = [bool]$entry.SelectedByDefault; Winget = $winget }
+        $catalog += [pscustomobject]@{ Ids = $ids; Name = $name; Description = $description; Recommended = [bool]$entry.SelectedByDefault; Winget = ($entry.RemovalMethod -eq 'WinGet') }
     }
     if (@($catalog | Where-Object { $_.Recommended }).Count -eq 0) { throw 'its app list has a format that UDP does not know' }
     return $catalog
@@ -217,18 +215,13 @@ function Get-UdpStoreAppNames {
 # The apps Win11Debloat recommends removing that are on this PC, found the way it finds them itself
 # (the id anywhere in the package name). Not the one it removes with winget, Copilot: that one goes
 # with the recommended settings in any case, so there is nothing to choose.
-# One that nobody could download again is not ticked.
 function Get-UdpWin11DebloatFoundApps {
-    param([object[]]$Catalog, [hashtable]$Context)
+    param([object[]]$Catalog)
     $installed = @(Get-UdpStoreAppNames)
     foreach ($app in $Catalog) {
         if (-not $app.Recommended -or $app.Winget) { continue }
         $ids = @($app.Ids | Where-Object { @($installed -like "*$_*").Count -gt 0 })
-        if ($ids.Count -eq 0) { continue }
-        $description = $app.Description
-        $gone = $Context -and (Find-UdpWithdrawnApp -Context $Context -Packages $ids)
-        if ($gone) { $description = "CANNOT COME BACK: the Microsoft Store does not offer it any more. $description".Trim() }
-        [pscustomobject]@{ Ids = $ids; Name = $app.Name; Description = $description; Checked = (-not $gone) }
+        if ($ids.Count -gt 0) { [pscustomobject]@{ Ids = $ids; Name = $app.Name; Description = $app.Description; Checked = $true } }
     }
 }
 
@@ -247,14 +240,10 @@ function Get-UdpWin11DebloatOutcome {
         if ($line -match '(\d+) feature change\(s\) failed') { $outcome.Settings = [int]$Matches[1] }
         elseif ($line -match '(\d+) app removal\(s\) failed') { $failed = [int]$Matches[1] }
         # Some settings remove apps too (Copilot, widgets, Bing search).
-        elseif ($line -match '^Removing (.+)$') {
-            # An ID can have spaces, but then it has to be a known one ("Removing leftover files...").
-            $id = $Matches[1]
-            if (-not $id.Contains(' ') -or @($Catalog | Where-Object { $_.Ids -contains $id }).Count -gt 0) { $tried += $id }
-        }
+        elseif ($line -match '^Removing (\S+)$') { $tried += $Matches[1] }
         # An administrator's program may not remove an app that winget installed for one user only, so
         # Win11Debloat has winget do it at the next sign-in.
-        elseif ($line -match 'could not uninstall (.+?) while running as administrator') { $later += $Matches[1] }
+        elseif ($line -match 'could not uninstall (\S+) while running as administrator') { $later += $Matches[1] }
     }
 
     $installed = @(Get-UdpStoreAppNames)
@@ -264,8 +253,6 @@ function Get-UdpWin11DebloatOutcome {
         if ($app) { $name = $app.Name }
         if ($later -contains $id) { $outcome.Later += $name }
         elseif ($app -and $app.Winget) {
-            # Copilot is a Store app on some PCs and a program on others.
-            if (@($installed -like "*$id*").Count -gt 0) { $outcome.Left += $name; continue }
             # Win11Debloat gives winget 10 seconds to say that the app is gone and counts no answer, or
             # no winget, as a failure. Ask again without a rush before calling it one.
             if ($failed -eq 0) { continue }
@@ -277,8 +264,6 @@ function Get-UdpWin11DebloatOutcome {
     }
     $outcome.Left = @($outcome.Left | Select-Object -Unique)
     $outcome.Later = @($outcome.Later | Select-Object -Unique)
-    # Its other IDs, of the same app, have nothing to add to that.
-    $outcome.Left = @($outcome.Left | Where-Object { $outcome.Later -notcontains $_ })
     if ($failed -gt 0 -and $outcome.Left.Count -eq 0) { Write-UdpLog "Win11Debloat counted $failed failed app removal(s), but none of these apps is found on this PC any more." -Level Info }
     return $outcome
 }
@@ -335,20 +320,7 @@ function New-UdpWin11DebloatWindowResult {
     $settings = @($changes | Where-Object { $_ -notmatch '^> Removing ' }).Count
     $done = @()
     if ($settings -gt 0) { $done += "$settings setting(s)" }
-    # The apps you ticked. Settings such as "disable widgets" remove some more, whether they are there or not.
-    $chosen = @()
-    $inList = $false
-    foreach ($line in $Lines) {
-        if ($line -match '^> ') { $inList = $line -match '^> Removing selected apps' }
-        elseif ($inList -and $line -match '^Removing (.+)$') {
-            $id = $Matches[1]
-            $app = $Catalog | Where-Object { $_.Ids -contains $id } | Select-Object -First 1
-            if ($app) { $chosen += $app.Name } else { $chosen += $id }
-        }
-    }
-    $chosen = @($chosen | Select-Object -Unique)
-    if ($chosen.Count -gt 0) { $done += "the $($chosen.Count) app(s) you chose ($($chosen -join ', '))" }
-    elseif ($names.Count -gt 0) { $done += 'the apps that go with them' }
+    if ($names.Count -gt 0) { $done += 'the apps you chose' }
     $problems = @()
     if (@($Lines | Where-Object { $_ -match 'execution was cancelled by the user' }).Count -gt 0) { $problems += 'you stopped it before it was finished' }
     if ($outcome.Left.Count -gt 0) { $problems += "$($outcome.Left.Count) app(s) are still there ($($outcome.Left -join ', '))" }
@@ -390,7 +362,7 @@ function Invoke-UdpWin11Debloat {
         try {
             $catalog = @(Get-UdpWin11DebloatCatalog -Context $Context -Release $release)
             $found = @()
-            if ($Options.RemoveDefaultApps -ne $false) { $found = @(Get-UdpWin11DebloatFoundApps -Catalog $catalog -Context $Context) }
+            if ($Options.RemoveDefaultApps -ne $false) { $found = @(Get-UdpWin11DebloatFoundApps -Catalog $catalog) }
         }
         catch {
             $catalog = @()
@@ -430,11 +402,7 @@ function Invoke-UdpWin11Debloat {
             return New-UdpStepResult -Status Success -Message "Dry run: Win11Debloat $($release.Tag) downloaded and checked; its window was not opened."
         }
 
-        # Win11Debloat does not say which apps nobody could download again.
-        $body = Get-UdpWin11DebloatBriefing
-        try { $gone = @(Get-UdpInstalledStoreApps | ForEach-Object { (Find-UdpWithdrawnApp -Context $Context -Packages $_.package).name } | Where-Object { $_ } | Sort-Object -Unique) } catch { $gone = @() }
-        if ($gone.Count -gt 0) { $body = "> Careful with these apps on this PC: $($gone -join ', '). The Microsoft Store does not offer them any more, so they cannot come back. Leave them unticked if you use them.`r`n`r`n$body" }
-        $answer = Request-UdpDecision -Context $Context -Kind 'Briefing' -Title 'Win11Debloat' -Body $body -Buttons @(
+        $answer = Request-UdpDecision -Context $Context -Kind 'Briefing' -Title 'Win11Debloat' -Body (Get-UdpWin11DebloatBriefing) -Buttons @(
             (New-UdpButton 'launch' 'Open Win11Debloat' -Primary),
             (New-UdpButton 'skip' 'Skip this step'))
         if ($answer -ne 'launch') { return New-UdpStepResult -Status Skipped -Message 'Skipped by you.' }

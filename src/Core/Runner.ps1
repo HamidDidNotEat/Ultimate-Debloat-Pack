@@ -57,12 +57,6 @@ function New-UdpSync {
             RestoreOutcome  = $null
             # Also from that look: Windows is installing updates, or one waits for a restart.
             WindowsUpdate   = ''
-            # What Windows' updates since the last run have changed, as text (Updates.ps1).
-            UpdateReview    = ''
-            # The names behind Uninstalled, as "Put apps back" shows them: one that is there more than
-            # once has several parts. EmptyApps: removed too, but nothing to put back (Apps.ps1).
-            UninstalledNames = @()
-            EmptyApps        = @()
         })
 }
 
@@ -209,12 +203,7 @@ function Invoke-UdpStepFunction {
 function Save-UdpUninstalledApps {
     param([Parameter(Mandatory)][hashtable]$Context, [string]$By)
     if ($Context.DryRun) { return 0 }
-    try {
-        $gone = @(Update-UdpAppList -Context $Context -By $By)
-        # The report after the restart notes apps too, without a run.
-        if ($By -and $Context.Sync) { $Context.Sync.UninstalledNames = @($Context.Sync.UninstalledNames) + @($gone | ForEach-Object { Get-UdpShownAppName -Context $Context -App $_ }) }
-        return $gone.Count
-    }
+    try { return @(Update-UdpAppList -Context $Context -By $By).Count }
     catch {
         Write-UdpLog "Could not note what was uninstalled: $($_.Exception.Message)" -Level Warning
         return 0
@@ -311,10 +300,6 @@ function Invoke-UdpRun {
     # What is installed right before the first change.
     [void](Save-UdpUninstalledApps -Context $Context)
     $sync.Uninstalled = 0
-    $sync.UninstalledNames = @()
-    $sync.EmptyApps = @()
-    $emptyBefore = @()
-    if (-not $Context.DryRun) { try { $emptyBefore = @(Get-UdpEmptyApps) } catch { Write-UdpLog "Could not look for empty apps: $($_.Exception.Message)" -Level Detail } }
     $uninstaller = ''
 
     # Prepare the downloadable tools of later steps in the background. Started after the "before"
@@ -400,10 +385,6 @@ function Invoke-UdpRun {
     Stop-UdpPreparation -Context $Context
     Invoke-UdpCleanup -Context $Context
     if ($uninstaller) { $sync.Uninstalled += Save-UdpUninstalledApps -Context $Context -By $uninstaller }
-    if ($emptyBefore.Count -gt 0) {
-        try { $emptyNow = @(Get-UdpEmptyApps); $sync.EmptyApps = @($emptyBefore | Where-Object { $emptyNow -notcontains $_ } | Sort-Object -Unique) }
-        catch { Write-UdpLog "Could not look for empty apps: $($_.Exception.Message)" -Level Detail }
-    }
     if (-not $Context.DryRun) { $sync.RestoreLost = -not (Test-UdpRestorePointKept -Context $Context) }
     $sync.CurrentStep = 'Done'
     $sync.Progress = 100

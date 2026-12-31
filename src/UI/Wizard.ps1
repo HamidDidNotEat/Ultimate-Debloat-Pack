@@ -246,11 +246,6 @@ function Complete-UdpAppWatch {
     Update-UdpPutBackCard -Items @($job.Shared.Result)
     Update-UdpRestoreCard
     Update-UdpWelcomeStatus
-    $review = [string]$script:Wizard.Context.Sync.UpdateReview
-    if ($review) {
-        (Get-UdpPageControl 'welcome' 'UpdateText').Text = $review
-        (Get-UdpPageControl 'welcome' 'UpdateBox').Visibility = 'Visible'
-    }
     Stop-UdpBackground -Job $job
 }
 
@@ -1053,21 +1048,10 @@ function Show-UdpFinishPage {
         (Get-UdpPageControl 'finish' 'RestoreLostText').Text = 'Windows has already deleted the restore point of this run, probably because its room was full. This PC cannot be put back in one step any more. Single parts can still be undone: open UDP again later and click "Restore this PC".'
         (Get-UdpPageControl 'finish' 'RestoreLostBox').Visibility = 'Visible'
     }
-    $empty = @($sync.EmptyApps | Where-Object { $_ })
-    if ($sync.Uninstalled -gt 0 -or $empty.Count -gt 0) {
+    if ($sync.Uninstalled -gt 0) {
         $line = Get-UdpPageControl 'finish' 'UninstalledText'
-        # Counted by name, like the first page and "Put apps back": the widgets are one app there.
-        # Win11Debloat counts every part, so the parts are named: the two numbers then add up.
-        $names = @($sync.UninstalledNames | Where-Object { $_ } | Group-Object | Sort-Object -Property Name | ForEach-Object { if ($_.Count -gt 1) { "$($_.Name) ($($_.Count) parts)" } else { $_.Name } })
-        $count = $names.Count
-        if ($count -eq 0) { $count = $sync.Uninstalled }
-        $line.Text = "$count apps were uninstalled. UDP noted them, so you can put them back"
-        if ($count -eq 1) { $line.Text = '1 app was uninstalled. UDP noted it, so you can put it back' }
-        if ($names.Count -gt 25) { $names = @($names | Select-Object -First 25) + "and $($count - 25) more" }
-        if ($names.Count -gt 0) { $line.Text += ": $($names -join ', ')" }
-        $line.Text += '.'
-        if ($sync.Uninstalled -eq 0) { $line.Text = '' }
-        if ($empty.Count -gt 0) { $line.Text = "$($line.Text) Also removed: $($empty -join ', '), only an empty leftover in Windows, so there is nothing to put back.".Trim() }
+        $line.Text = "$($sync.Uninstalled) apps were uninstalled. UDP noted them, so you can put them back."
+        if ($sync.Uninstalled -eq 1) { $line.Text = '1 app was uninstalled. UDP noted it, so you can put it back.' }
         $line.Visibility = 'Visible'
     }
 

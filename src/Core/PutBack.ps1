@@ -36,16 +36,6 @@ function Find-UdpKnownApp {
     return $null
 }
 
-# An app the Store does not offer any more, by one of its package names or a part of it. Once it is
-# removed, nobody can download it again.
-function Find-UdpWithdrawnApp {
-    param([Parameter(Mandatory)][hashtable]$Context, [string[]]$Packages)
-    foreach ($app in $Context.Config.apps.withdrawn) {
-        foreach ($package in $Packages) { if ($package -and $app.package -like "*$package*") { return $app } }
-    }
-    return $null
-}
-
 # Is an app of config/apps.json on this PC? $Installed: the installed apps of the list.
 function Test-UdpKnownAppInstalled {
     param([Parameter(Mandatory)]$Known, [object[]]$Installed)
@@ -88,12 +78,7 @@ function Get-UdpPutBackWay {
     elseif ($App -and $App.winget) { $way.Method = 'winget'; $way.Id = [string]$App.winget }
     elseif ($Known -and $Known.store) { $way.Method = 'store'; $way.Id = [string]$Known.store }
     elseif ($Known -and $Known.winget) { $way.Method = 'winget'; $way.Id = [string]$Known.winget }
-    elseif (Test-UdpStoreApp $App) {
-        $way.Method = 'store'
-        $way.Family = ([string]$App.id).Substring(6)
-        $more = $Context.Config.apps.moreApps | Where-Object { $_.package -eq $App.package } | Select-Object -First 1
-        if ($more) { $way.Id = [string]$more.store; if ($more.storeOnly) { $Known = $more } }
-    }
+    elseif (Test-UdpStoreApp $App) { $way.Method = 'store'; $way.Family = ([string]$App.id).Substring(6) }
     elseif ([string]$App.id -match '\\Steam App (\d+)$') { $way.Page = "steam://install/$($Matches[1])"; $way.PageLabel = 'Open Steam' }
     elseif ($null -eq $App.winget) { $way.Method = 'winget' }
 
@@ -103,11 +88,6 @@ function Get-UdpPutBackWay {
     }
     if ($way.Method -in 'store', 'winget' -and -not $Context.System.Winget -and $way.Id -ne $script:UdpStoreAppId) { $way.Method = 'page' }
     if ($Known -and $Known.storeOnly) { $way.Method = 'page' }
-    if (-not $Known -and (Test-UdpStoreApp $App) -and (Find-UdpWithdrawnApp -Context $Context -Packages $App.package)) {
-        $way.Method = 'page'
-        $way.Page = $pages.search -f [Uri]::EscapeDataString([string]$App.name)
-        $way.PageLabel = 'Look for something similar'
-    }
     return $way
 }
 
@@ -182,8 +162,7 @@ function Get-UdpPutBackItems {
         elseif ($partOf[[string]$app.package]) { $text += " $($partOf[[string]$app.package].partNote)" }
         $way = Get-UdpPutBackWay -Context $Context -App $app -Known $known -Languages $languages
         $way.Also = @(Get-UdpMissingParts -Known $known -Installed $list.Installed)
-        if ($way.PageLabel -eq 'Look for something similar') { $text += ' The Microsoft Store does not offer it any more, so nobody can download it again.' }
-        elseif ($way.Method -eq 'page') { $text += ' UDP cannot install it by itself.' }
+        if ($way.Method -eq 'page') { $text += ' UDP cannot install it by itself.' }
         $items += [pscustomobject]@{
             Key = [string]$app.id; Ids = @($group.Group | ForEach-Object { [string]$_.id }); Name = $name; Label = $label; Text = $text.Trim(); After = [string]$known.after
             Way = $way; Known = $false; Entry = $known; App = $app
@@ -191,11 +170,7 @@ function Get-UdpPutBackItems {
     }
     $items = @($items | Sort-Object -Property @{ Expression = { $_.Way.Method -eq 'page' } }, Name)
 
-    # The common apps, then all others Win11Debloat can remove (More: the window shows them on demand).
-    $noted = @($removed | ForEach-Object { $_.package })
-    $others = @($Context.Config.apps.moreApps | Where-Object { $_ -and $noted -notcontains $_.package } | ForEach-Object {
-            [pscustomobject]@{ name = $_.name; text = ''; store = $_.store; storeOnly = $_.storeOnly; packages = @($_.package); more = $true } })
-    foreach ($known in @($Context.Config.apps.apps) + $others) {
+    foreach ($known in $Context.Config.apps.apps) {
         if ($known.suggest -eq $false -or $shown -contains $known.name) { continue }
         if ($known.windows11 -and -not $Context.System.IsWindows11) { continue }
         if (Test-UdpKnownAppInstalled -Known $known -Installed $list.Installed) { continue }
@@ -203,7 +178,7 @@ function Get-UdpPutBackItems {
         $way.Also = @(Get-UdpMissingParts -Known $known -Installed $list.Installed)
         $items += [pscustomobject]@{
             Key = "Known\$($known.name)"; Ids = @(); Name = [string]$known.name; Label = [string]$known.name; Text = [string]$known.text; After = [string]$known.after
-            Way = $way; Known = $true; Entry = $known; App = $null; More = [bool]$known.more
+            Way = $way; Known = $true; Entry = $known; App = $null
         }
     }
     return $items

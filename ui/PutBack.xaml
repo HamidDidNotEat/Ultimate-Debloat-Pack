@@ -70,9 +70,8 @@
                         <StackPanel>
                             <TextBlock Text="Not in the list?" Style="{StaticResource SectionTitle}" Margin="0,0,0,2"/>
                             <TextBlock Style="{StaticResource Muted}"
-                                       Text="These apps are not on this PC. Perhaps they were uninstalled before UDP kept a list, or by Win11Debloat without UDP."/>
+                                       Text="These common apps are not on this PC. Perhaps they were uninstalled before UDP kept a list."/>
                             <StackPanel x:Name="KnownList"/>
-                            <Button x:Name="MoreButton" Style="{StaticResource SecondaryButton}" HorizontalAlignment="Left" Margin="0,8,0,2"/>
                         </StackPanel>
                     </Border>
                 </StackPanel>
