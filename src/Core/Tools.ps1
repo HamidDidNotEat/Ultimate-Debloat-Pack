@@ -85,7 +85,7 @@ function Get-UdpPortableFromDirect {
 function Get-UdpPortableFromWinget {
     param([hashtable]$Context, $Tool, [string]$ExeName)
 
-    $wasInstalled = Test-UdpWingetPackageInstalled -Id $Tool.winget
+    $before = Get-UdpWingetPackageState -Id $Tool.winget
     if ($Context.DryRun) {
         Write-UdpLog "[dry run] would install $($Tool.winget) with winget and use it once" -Level DryRun
         return $null
@@ -93,8 +93,8 @@ function Get-UdpPortableFromWinget {
 
     $install = Install-UdpWingetPackage -Context $Context -Id $Tool.winget
     if (-not $install.Success) { throw "winget install failed (exit code $($install.ExitCode))." }
-    if (-not $wasInstalled) {
-        # Not one of your programs: it comes and goes with this run.
+    if ($before -eq 'Missing') {
+        # Surely not one of your programs: it comes and goes with this run.
         if ($null -ne $Context.OwnTools) { [void]$Context.OwnTools.Add("*\$($Tool.winget)_*") }
         Register-UdpCleanup -Description "Uninstall $($Tool.name) (installed by winget for this run only)" -Data @{ Id = $Tool.winget } -Action {
             param($Context, $Data)

@@ -269,6 +269,8 @@ Assert-Udp ((Get-UdpStartupTimingText -Timing $timing) -like "UDP's window appea
 $wmiCpu = Get-CimInstance -ClassName Win32_Processor | Select-Object -First 1
 $wmiArchitecture = if ($wmiCpu.Architecture -eq 12) { 'arm64' } elseif ([Environment]::Is64BitOperatingSystem) { 'x64' } else { 'x86' }
 Assert-Udp ((Get-UdpArchitecture) -eq $wmiArchitecture) "Processor type from the registry matches WMI ($(Get-UdpArchitecture))"
+$lastUpdate = Get-UdpLastWindowsUpdate
+Assert-Udp ($lastUpdate -le (Get-Date) -and ($lastUpdate -eq [datetime]::MinValue -or $lastUpdate.Year -ge 2015) -and (Get-UdpWindowsUpdateState) -in 'busy', 'waiting', '') "Windows says when it last updated itself ($($lastUpdate.ToString('yyyy-MM-dd')))"
 $cpuState = @{}
 $firstLoad = Get-UdpCpuLoad -State $cpuState
 Start-Sleep -Milliseconds 1200

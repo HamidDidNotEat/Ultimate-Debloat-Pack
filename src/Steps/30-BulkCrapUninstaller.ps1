@@ -154,12 +154,12 @@ function Get-UdpBcuPortable {
 function Get-UdpBcuInstalled {
     param([hashtable]$Context, $Tool, [switch]$RemoveAtEnd)
 
-    $wasInstalled = Test-UdpWingetPackageInstalled -Id $Tool.winget
+    $before = Get-UdpWingetPackageState -Id $Tool.winget
     $install = Install-UdpWingetPackage -Context $Context -Id $Tool.winget
     if (-not $install.Success) { throw "winget could not install BCU (exit code $($install.ExitCode))." }
     if ($Context.DryRun) { return $null }
-    if ($RemoveAtEnd -and -not $wasInstalled) {
-        # Not one of your programs: it comes and goes with this run.
+    if ($RemoveAtEnd -and $before -eq 'Missing') {
+        # Surely not one of your programs: it comes and goes with this run.
         if ($null -ne $Context.OwnTools) { [void]$Context.OwnTools.Add($Tool.uninstallDisplayName) }
         Register-UdpCleanup -Description 'Uninstall Bulk Crap Uninstaller (installed for this run only)' -Data @{ Id = $Tool.winget } -Action {
             param($Context, $Data)

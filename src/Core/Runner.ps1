@@ -55,6 +55,8 @@ function New-UdpSync {
             # say) and, after a restore, whether that worked (RestorePoint.ps1).
             RestorePoints   = $null
             RestoreOutcome  = $null
+            # Also from that look: Windows is installing updates, or one waits for a restart.
+            WindowsUpdate   = ''
         })
 }
 

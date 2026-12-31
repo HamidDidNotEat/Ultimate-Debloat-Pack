@@ -129,6 +129,7 @@ function Update-UdpWelcomeStatus {
     if (-not $system.Internet) { $warnings += 'No internet connection: the tools cannot be downloaded, so their steps are unavailable. UDP keeps checking and turns them on by itself as soon as this PC is online.' }
     if (-not $system.Winget) { $warnings += 'winget was not found. Install "App Installer" from the Microsoft Store for the best results; UDP uses official direct downloads where it can.' }
     if (-not $system.IsWindows11 -and $system.IsSupportedOS) { $warnings += 'Windows 10 detected: options that only exist on Windows 11 are hidden.' }
+    if ($script:Wizard.Context.Sync.WindowsUpdate) { $warnings += 'Windows has not finished its updates. Better let it finish before you run UDP: look at Settings > Windows Update, then choose Start > Power > "Update and restart". An update that comes after UDP makes it harder to put this PC back.' }
     $box = Get-UdpPageControl 'welcome' 'PreflightWarnings'
     (Get-UdpPageControl 'welcome' 'PreflightWarningsText').Text = ($warnings -join "`r`n")
     if ($warnings.Count -gt 0) { $box.Visibility = 'Visible' } else { $box.Visibility = 'Collapsed' }
@@ -244,6 +245,7 @@ function Complete-UdpAppWatch {
     $script:Wizard.Context.Sync.LookingAtApps = $false
     Update-UdpPutBackCard -Items @($job.Shared.Result)
     Update-UdpRestoreCard
+    Update-UdpWelcomeStatus
     Stop-UdpBackground -Job $job
 }
 

@@ -4,6 +4,10 @@
 $script:RestorePointKey = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\SystemRestore'
 $script:RestorePointFrequencyValue = 'SystemRestorePointCreationFrequency'
 $script:RestorePointName = 'UDP (Ultimate Debloat Pack)'
+# Windows 11's own "point-in-time restore": the value, in MB, behind the slider "Maximum usage limit" in
+# Settings > System > Recovery.
+$script:PointInTimeKey = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Setup\Recovery\PITR\Settings'
+$script:PointInTimeValue = 'MaxGlobalSize_UX'
 
 # ---------------------------------------------------------------- creating one
 
@@ -25,31 +29,47 @@ function Get-UdpRestoreSpace {
 }
 
 # The room a restore point needs to survive a run and the days after it: 10% of the drive, at least
-# 10 GB, but never more than half of what is free. 0 when the present limit is enough.
+# 20 GB (one monthly Windows update filled 4 GB within minutes) and at most 50 GB (the most that Windows'
+# own settings allow), but never more than half of what is free.
 function Get-UdpWantedRestoreSpace {
     param([Parameter(Mandatory)][hashtable]$Space)
-    if ($Space.Limit -lt 0) { return 0 }
-    $wanted = [math]::Min([math]::Max(10GB, $Space.Size * 0.1), $Space.Used + $Space.Free / 2)
-    if ($wanted -le $Space.Limit) { return 0 }
+    $wanted = [math]::Min([math]::Min(50GB, [math]::Max(20GB, $Space.Size * 0.1)), $Space.Used + $Space.Free / 2)
     return [long]([math]::Floor($wanted / 1MB) * 1MB)
 }
 
-# Windows 11's own "point-in-time restore" uses the same room. With 20 GB or less free, it removes
-# restore points, the oldest first: https://learn.microsoft.com/windows/configuration/point-in-time-restore/
+# With less free space than this, there is not enough room for a large Windows update either.
 function Get-UdpRestoreSpaceNote {
     param([hashtable]$Space)
     if (-not $Space -or $Space.Free -gt 20GB) { return '' }
     return " Only $([math]::Floor($Space.Free / 1GB)) GB are free on $env:SystemDrive, so Windows may delete it soon. More than 20 GB is safer."
 }
 
-# Windows deletes every restore point at once when their room is full, and often it is only 2% of the
-# drive: removing apps and one Windows update can fill that. The room is only a limit, so making it
+# Point-in-time restore shares the room. Half an hour after every start it sets the limit back to its own
+# maximum, which is 2% of the drive unless somebody changed it, so that has to be raised as well.
+# Size and range: https://learn.microsoft.com/windows/client-management/mdm/recovery-csp
+function Set-UdpPointInTimeLimit {
+    param([Parameter(Mandatory)][hashtable]$Space, [Parameter(Mandatory)][long]$Wanted)
+    if (-not (Test-Path -Path $script:PointInTimeKey)) { return }
+    try {
+        $megabytes = [int]($Wanted / 1MB)
+        $present = (Get-ItemProperty -Path $script:PointInTimeKey -ErrorAction Stop).($script:PointInTimeValue)
+        if ($null -eq $present) { $present = [math]::Max(2048, $Space.Size * 0.02 / 1MB) }
+        if ($megabytes -le $present) { return }
+        Set-ItemProperty -Path $script:PointInTimeKey -Name $script:PointInTimeValue -Value $megabytes -Type DWord -ErrorAction Stop
+        Write-UdpLog ('Point-in-time restore (Settings > System > Recovery) uses the same room: its maximum is now {0:n1} GB, so it does not take the room back' -f ($megabytes / 1024)) -Level Info
+    }
+    catch { Write-UdpLog "Could not raise the maximum of point-in-time restore. Windows may take the room back and delete the restore point: $($_.Exception.Message)" -Level Warning }
+}
+
+# Windows deletes every restore point at once when their room is full, and often it is only 2 to 5% of
+# the drive: removing apps and one Windows update can fill that. The room is only a limit, so making it
 # larger takes no space by itself. Never fails: the restore point was made in any case.
 function Expand-UdpRestoreSpace {
     param([hashtable]$Space)
     if (-not $Space) { return }
     $wanted = Get-UdpWantedRestoreSpace -Space $space
-    if ($wanted -eq 0) {
+    Set-UdpPointInTimeLimit -Space $space -Wanted $wanted
+    if ($space.Limit -lt 0 -or $space.Limit -ge $wanted) {
         $limit = 'no limit'
         if ($space.Limit -ge 0) { $limit = 'up to {0:n1} GB' -f ($space.Limit / 1GB) }
         Write-UdpLog ('Room for restore points: {0}, {1:n1} GB used' -f $limit, ($space.Used / 1GB)) -Level Detail
@@ -119,18 +139,62 @@ function New-UdpRestorePoint {
     return New-UdpStepResult -Status Failed -Message 'Windows did not report the new restore point.'
 }
 
+# ---------------------------------------------------------------- Windows' own updates
+
+# 'busy' while Windows installs an update, 'waiting' when one needs a restart to finish, otherwise ''.
+# Windows can stay 'waiting' for weeks and many restarts, until somebody chooses "Update and restart".
+# https://learn.microsoft.com/windows/win32/api/wuapi/nn-wuapi-iupdateinstaller
+function Get-UdpWindowsUpdateState {
+    try {
+        if ((New-Object -ComObject 'Microsoft.Update.Session').CreateUpdateInstaller().IsBusy) { return 'busy' }
+        if ((New-Object -ComObject 'Microsoft.Update.SystemInfo').RebootRequired) { return 'waiting' }
+    }
+    catch { }
+    return ''
+}
+
+# When Windows last changed itself with a monthly update, also with one that still waits for its restart.
+# Now, while it is installing one. The earliest possible date when Windows does not say.
+function Get-UdpLastWindowsUpdate {
+    if ((Get-UdpWindowsUpdateState) -eq 'busy') { return (Get-Date) }
+    $last = [datetime]::MinValue
+    try {
+        # Windows' own list of its parts: thousands of keys, which PowerShell's own commands read slowly.
+        $packages = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey('SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\Packages')
+        foreach ($name in $packages.GetSubKeyNames()) {
+            if (-not $name.StartsWith('Package_for_RollupFix~')) { continue }
+            $package = $packages.OpenSubKey($name)
+            $high = $package.GetValue('InstallTimeHigh')
+            $low = $package.GetValue('InstallTimeLow')
+            $package.Close()
+            if ($null -eq $high -or $null -eq $low) { continue }
+            $time = [datetime]::FromFileTime(([long]$high -shl 32) -bor ([long]$low -band 0xFFFFFFFFL))
+            if ($time -gt $last) { $last = $time }
+        }
+        $packages.Close()
+    }
+    catch { }
+    return $last
+}
+
 # ---------------------------------------------------------------- is it still there?
 
-# The restore points Windows has right now, newest first. Own: made by UDP. Throws when Windows does
-# not say, so "none" always means none.
+# The restore points Windows has right now, newest first. Own: made by UDP. Updated: Windows has updated
+# itself since then, see Restart-UdpToRecovery. Throws when Windows does not say, so "none" always means
+# none.
 function Get-UdpRestorePoints {
     param([hashtable]$Context)
-    foreach ($point in @(Get-ComputerRestorePoint -ErrorAction Stop | Sort-Object -Property SequenceNumber -Descending)) {
+    $points = @(Get-ComputerRestorePoint -ErrorAction Stop | Sort-Object -Property SequenceNumber -Descending)
+    if ($points.Count -eq 0) { return }
+    $update = Get-UdpLastWindowsUpdate
+    foreach ($point in $points) {
+        $date = [System.Management.ManagementDateTimeConverter]::ToDateTime([string]$point.CreationTime)
         [pscustomobject]@{
-            Number = [int]$point.SequenceNumber
-            Name   = [string]$point.Description
-            Date   = [System.Management.ManagementDateTimeConverter]::ToDateTime([string]$point.CreationTime)
-            Own    = ([string]$point.Description).StartsWith($script:RestorePointName)
+            Number  = [int]$point.SequenceNumber
+            Name    = [string]$point.Description
+            Date    = $date
+            Own     = ([string]$point.Description).StartsWith($script:RestorePointName)
+            Updated = ($update -gt $date)
         }
     }
 }
@@ -155,9 +219,28 @@ function Get-UdpRestoreNotePath {
     return (Join-Path $env:ProgramData 'UDP\restore.json')
 }
 
+# When Windows has updated itself after the restore point, a restore that is started from inside Windows
+# can end in a blue screen (0xc000021a). Microsoft says to start it from the recovery menu then:
+# https://learn.microsoft.com/windows/win32/sr/restore-points
+# So this only restarts the PC into that menu. The window has shown the steps to do there.
+function Restart-UdpToRecovery {
+    param([Parameter(Mandatory)][hashtable]$Context, [Parameter(Mandatory)]$Point)
+
+    Write-UdpLog "=== Restarting into Windows' recovery menu, to restore '$($Point.Name)' there ===" -Level Step
+    if ($Context.DryRun) {
+        Write-UdpLog '[dry run] would restart this PC into the recovery menu' -Level DryRun
+        return New-UdpStepResult -Status Success -Message 'Dry run: this PC does not restart.'
+    }
+    $shutdown = Join-Path $env:SystemRoot 'System32\shutdown.exe'
+    $code = Invoke-UdpProcess -FilePath $shutdown -ArgumentList @('/r', '/o', '/t', '15', '/c', 'UDP: Windows restarts into its recovery menu.') -Label 'shutdown'
+    if ($code -ne 0) { return New-UdpStepResult -Status Failed -Message "Windows did not restart into its recovery menu (code $code)." }
+    return New-UdpStepResult -Status Success -Message 'This PC restarts into the recovery menu in a few seconds.'
+}
+
 # Tells Windows to go back to a restore point, on a background thread. Windows does it during the
 # restart that this starts, as in Microsoft's example for the class:
 # https://learn.microsoft.com/windows/win32/sr/restore-systemrestore
+# Skipped when an update has started since the window looked: then Restart-UdpToRecovery is the way.
 function Invoke-UdpSystemRestore {
     param([Parameter(Mandatory)][hashtable]$Context, [Parameter(Mandatory)]$Point)
 
@@ -165,6 +248,10 @@ function Invoke-UdpSystemRestore {
     if ($Context.DryRun) {
         Write-UdpLog "[dry run] would restore Windows to the restore point $($Point.Number) and restart" -Level DryRun
         return New-UdpStepResult -Status Success -Message 'Dry run: nothing was restored.'
+    }
+    if ((Get-UdpLastWindowsUpdate) -gt $Point.Date) {
+        Write-UdpLog 'Windows has begun to install an update meanwhile, so nothing was restored.' -Level Warning
+        return New-UdpStepResult -Status Skipped -Message 'Windows has just begun to install an update. Nothing was restored yet.'
     }
     try {
         $answer = Invoke-CimMethod -Namespace 'root/default' -ClassName 'SystemRestore' -MethodName 'Restore' -Arguments @{ SequenceNumber = [uint32]$Point.Number } -ErrorAction Stop

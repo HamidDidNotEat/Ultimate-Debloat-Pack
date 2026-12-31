@@ -230,6 +230,37 @@ try {
         $counter.Installs = 0
         Assert-Udp (-not (Install-UdpWingetPackage -Context $context -Id 'Test').Success -and $counter.Installs -eq 1) 'winget: a cancelled installation is not started again'
 
+        # "Internal error" (0x8A150001): another program used winget at the same moment.
+        & {
+            $asked = @{ Count = 0; Codes = @() }
+            function Invoke-UdpProcess { param($FilePath, $ArgumentList, $Label) $asked.Count++; return $asked.Codes[$asked.Count - 1] }
+            $state = { param([int[]]$Codes) $asked.Count = 0; $asked.Codes = $Codes; Get-UdpWingetPackageState -Id 'Test' }
+            Assert-Udp ((& $state @(-1978335231, 0)) -eq 'Installed' -and $asked.Count -eq 2 -and (& $state @(-1978335231, -1978335212)) -eq 'Missing' -and $asked.Count -eq 2) 'winget: its internal error passes, so UDP asks again'
+            Assert-Udp ((& $state @(-1978335231, -1978335231, -1978335231, 0)) -eq 'Unknown' -and $asked.Count -eq 3) 'winget: when it does not pass, the answer is "unknown", not "not installed"'
+        }
+        # A tool that UDP gets with winget for one run is removed afterwards, but never one of yours.
+        & {
+            $tool = [pscustomobject]@{ name = 'Tool'; winget = 'Test.Tool' }
+            $now = @{ State = ''; Cleanup = 0 }
+            function Get-UdpWingetPackageState { param($Id) return $now.State }
+            function Register-UdpCleanup { $now.Cleanup++ }
+            function Find-UdpWingetPortableFile { return [pscustomobject]@{ FullName = 'tool.exe' } }
+            function Assert-UdpSignature { }
+            $codes = @(0, 0, 0)
+            $counter.Installs = 0
+            $counts = foreach ($answer in 'Installed', 'Unknown', 'Missing') { $now.State = $answer; [void](Get-UdpPortableFromWinget -Context $context -Tool $tool -ExeName 'tool.exe'); $now.Cleanup }
+            Assert-Udp (($counts -join ',') -eq '0,0,1') 'winget: a tool is removed after the run only when it surely was not yours'
+        }
+        $fake = Join-Path $context.WorkDir 'winget-test.cmd'
+        [System.IO.File]::WriteAllText($fake, "@if exist `"%~dp0asked.txt`" (echo v1.30.320& exit /b 0)`r`n@echo x>`"%~dp0asked.txt`"`r`n@exit /b -1978335231`r`n")
+        $mark = Join-Path $context.WorkDir 'asked.txt'
+        $version = & { function Get-Command { param($Name, $ErrorAction) return [pscustomobject]@{ Source = $fake } }; Get-UdpWingetVersion }
+        $first = Test-Path -LiteralPath $mark
+        Remove-Item -LiteralPath $mark
+        $text = Get-UdpProcessText -FilePath $fake -ArgumentList @('list') -RetryCode -1978335231
+        Remove-Item -LiteralPath $mark
+        Assert-Udp ($first -and $version -eq 'v1.30.320' -and $text -like 'v1.30.320*' -and $null -eq (Get-UdpProcessText -FilePath $fake -ArgumentList @('list'))) 'winget: one failed answer at the start does not mean "no winget"'
+
         $bcu = $config.tools.bcu
         function Get-UdpGitHubLatestTag { param($Repo) throw 'no answer' }
         Assert-Udp ((Get-UdpBcuRelease -Tool $bcu).Sha256 -eq $bcu.githubRelease.knownGood.sha256) 'BCU: the known good version is used when GitHub does not answer'
@@ -260,7 +291,7 @@ try {
         $seen = @{ Installed = @('Test.Clock', 'Vendor.Test.OldManager', 'Test.Notes', 'Test.Store'); After = @(); Arguments = @(); Output = @(); Choices = @(); Answer = 'remove'; Untick = ''; Winget = $true; Copilot = $false }
         function Get-UdpStoreAppNames { return $seen.Installed }
         function Get-UdpWingetPath { if ($seen.Winget) { return 'winget.exe' } }
-        function Test-UdpWingetPackageInstalled { param($Id) return $seen.Copilot }
+        function Get-UdpWingetPackageState { param($Id) if (-not $seen.Winget) { return 'Unknown' }; if ($seen.Copilot) { return 'Installed' }; return 'Missing' }
         function Invoke-UdpProcess {
             param($FilePath, $Label, $Lines, $WorkingDirectory, $ArgumentList)
             $seen.Arguments = $ArgumentList
@@ -359,21 +390,52 @@ try {
 
     Test-UdpGroup 'Runs' 'The restore point, and going back to it' {
         $context = New-UdpTestContext
-        $seen = @{ Runs = @(); Points = @(); Code = 0; Started = @(); Task = $true; Boot = (Get-Date).AddDays(-1); Last = 1 }
-        function Invoke-UdpProcess { param($FilePath, $ArgumentList, $Label) $seen.Runs += "$(Split-Path -Leaf $FilePath) $($ArgumentList -join ' ')"; return 0 }
+        $seen = @{ Runs = @(); Points = @(); Code = 0; Started = @(); Task = $true; Boot = (Get-Date).AddDays(-1); Last = 1; Exit = 0; Update = [datetime]::MinValue }
+        function Invoke-UdpProcess { param($FilePath, $ArgumentList, $Label) $seen.Runs += "$(Split-Path -Leaf $FilePath) $($ArgumentList -join ' ')"; return $seen.Exit }
+        function Get-UdpLastWindowsUpdate { return $seen.Update }
         function Invoke-CimMethod { param($Namespace, $ClassName, $MethodName, $Arguments, $ErrorAction) $seen.Runs += "$ClassName.$MethodName $($Arguments.SequenceNumber)"; if ($MethodName -eq 'Restore') { return @{ ReturnValue = $seen.Code } } return @{ ReturnValue = $seen.Last } }
         function Get-CimInstance { param($ClassName, $ErrorAction) return @{ LastBootUpTime = $seen.Boot } }
         function Start-Process { param($FilePath, $ArgumentList, $WindowStyle) $seen.Started += "$(Split-Path -Leaf $FilePath) $ArgumentList" }
         function Unregister-UdpRestartTask { param($Context) $seen.Task = $false }
         $space = { param($Limit, $Used, $Size, $Free) @{ Limit = $Limit * 1GB; Used = $Used * 1GB; Size = $Size * 1GB; Free = $Free * 1GB } }
 
-        Assert-Udp ((Get-UdpWantedRestoreSpace -Space (& $space 1.3 1 64 30)) -eq 10GB -and (Get-UdpWantedRestoreSpace -Space (& $space 10 1 500 200)) -eq 50GB) 'Windows'' small room for restore points is made larger'
-        Assert-Udp ((Get-UdpWantedRestoreSpace -Space (& $space 1.3 1 64 6)) -eq 4GB -and (Get-UdpWantedRestoreSpace -Space (& $space 5 1 64 6)) -eq 0) 'but never takes more than half of what is free'
-        Assert-Udp ((Get-UdpWantedRestoreSpace -Space @{ Limit = -1; Used = 0; Size = 64GB; Free = 30GB }) -eq 0 -and (Get-UdpWantedRestoreSpace -Space (& $space 75 1 500 200)) -eq 0) 'and never becomes smaller'
-        Expand-UdpRestoreSpace -Space (& $space 1.3 1 64 30)
-        Assert-Udp ($seen.Runs[-1] -eq "vssadmin.exe resize shadowstorage /for=$env:SystemDrive /on=$env:SystemDrive /maxsize=10240MB") 'Windows'' own tool does that'
+        # Point-in-time restore's own maximum. Value: $null while nobody has changed it.
+        $setting = @{ There = $false; Value = $null; Set = @() }
+        function Test-Path { param($Path, $LiteralPath, $PathType, $ErrorAction) if ($Path -like '*\PITR\Settings') { return $setting.There } Microsoft.PowerShell.Management\Test-Path @PSBoundParameters }
+        function Get-ItemProperty { param($Path, $ErrorAction) if ($null -ne $setting.Value) { return [pscustomobject]@{ MaxGlobalSize_UX = $setting.Value } } }
+        function Set-ItemProperty { param($Path, $Name, $Value, $Type, $ErrorAction) if ($setting.Broken) { throw 'access denied' } $setting.Set += "$Name=$Value"; $setting.Value = $Value }
+
+        # The first one is the test PC whose restore point was gone after 46 minutes.
+        Assert-Udp ((Get-UdpWantedRestoreSpace -Space (& $space 3.94 0.46 78.9 43.6)) -eq 20GB -and (Get-UdpWantedRestoreSpace -Space (& $space 6 1 400 200)) -eq 40GB -and (Get-UdpWantedRestoreSpace -Space (& $space 19 1 2000 1500)) -eq 50GB) 'A restore point gets 10% of the drive, between 20 and 50 GB'
+        Assert-Udp ((Get-UdpWantedRestoreSpace -Space (& $space 1.3 1 64 6)) -eq 4GB) 'but never more than half of what is free'
+        Expand-UdpRestoreSpace -Space (& $space 3.94 0.46 78.9 43.6)
+        Assert-Udp ($seen.Runs.Count -eq 1 -and $seen.Runs[0] -eq "vssadmin.exe resize shadowstorage /for=$env:SystemDrive /on=$env:SystemDrive /maxsize=20480MB" -and $setting.Set.Count -eq 0) 'Windows'' own tool makes the room larger'
+        Expand-UdpRestoreSpace -Space @{ Limit = -1; Used = 0; Size = 64GB; Free = 60GB }
+        Expand-UdpRestoreSpace -Space (& $space 75 1 500 200)
+        Assert-Udp ($seen.Runs.Count -eq 1) 'and never smaller'
+
+        $setting.There = $true
+        Expand-UdpRestoreSpace -Space (& $space 75 1 500 200)
+        Assert-Udp ($seen.Runs.Count -eq 1 -and ($setting.Set -join ',') -eq 'MaxGlobalSize_UX=51200') 'Point-in-time restore gets the same maximum, or it would take the room back after the next start'
+        Expand-UdpRestoreSpace -Space (& $space 75 1 500 200)
+        $setting.Value = $null
+        Expand-UdpRestoreSpace -Space (& $space 40 1 2000 30)
+        Assert-Udp ($setting.Set.Count -eq 1) 'which also never becomes smaller, not even than Windows'' own 2%'
+        $setting.Broken = $true
+        Expand-UdpRestoreSpace -Space (& $space 9.3 1 464 117)
+        Assert-Udp ($seen.Runs.Count -eq 2 -and $seen.Runs[1] -like '*/maxsize=47513MB') 'If that setting cannot be changed, the room still gets larger'
 
         Assert-Udp ((Get-UdpRestoreSpaceNote -Space (& $space 10 1 64 12.5)) -like ' Only 12 GB are free*' -and (Get-UdpRestoreSpaceNote -Space (& $space 10 1 64 30)) -eq '' -and (Get-UdpRestoreSpaceNote -Space $null) -eq '') 'UDP warns when so little is free that Windows may delete it'
+
+        # As Windows reported it on the test PC: this one was made after UDP's own had been deleted.
+        function Get-ComputerRestorePoint { param($ErrorAction) return [pscustomobject]@{ SequenceNumber = 2; Description = 'Scheduled Checkpoint'; CreationTime = '20261227155007.413807-000' } }
+        $local = [datetime]'2026-12-27T15:50:07Z'
+        $before = Get-UdpRestorePoints
+        $seen.Update = $local.AddMinutes(20)
+        $after = Get-UdpRestorePoints
+        $seen.Update = [datetime]::MinValue
+        Assert-Udp ($before.Number -eq 2 -and -not $before.Own -and [math]::Abs(($before.Date - $local).TotalSeconds) -lt 1) 'A restore point is read with its local time'
+        Assert-Udp (-not $before.Updated -and $after.Updated) 'and UDP knows whether Windows has updated itself since'
 
         function Get-UdpRestorePoints { param($Context) if ($seen.Points -is [string]) { throw $seen.Points } $seen.Points }
         $point = [pscustomobject]@{ Number = 7; Name = 'UDP (Ultimate Debloat Pack) 2026-12-27 15:30'; Date = [datetime]'2026-12-27T15:30:31'; Own = $true }
@@ -405,6 +467,21 @@ try {
         [void](Invoke-UdpSystemRestore -Context $context -Point $point)
         $seen.Last = 0
         Assert-Udp ((Get-UdpRestoreOutcome).Worked -eq $false) 'also when it failed'
+
+        # Windows has updated itself after the restore point.
+        $seen.Runs = @()
+        $seen.Started = @()
+        $seen.Update = $point.Date.AddMinutes(38)
+        $result = Invoke-UdpSystemRestore -Context $context -Point $point
+        Assert-Udp ($result.Status -eq 'Skipped' -and $seen.Runs.Count -eq 0 -and $seen.Started.Count -eq 0) 'After a Windows update, nothing is restored from inside Windows'
+        $result = Restart-UdpToRecovery -Context $context -Point $point
+        Assert-Udp ($result.Status -eq 'Success' -and $seen.Runs.Count -eq 1 -and $seen.Runs[0] -like 'shutdown.exe /r /o /t 15 /c *' -and -not (Test-Path -LiteralPath $note)) 'but the PC restarts into Windows'' recovery menu'
+        $seen.Exit = 1190
+        $result = Restart-UdpToRecovery -Context $context -Point $point
+        Assert-Udp ($result.Status -eq 'Failed' -and $result.Message -like '*1190*') 'and UDP says so when that did not work'
+        $context.DryRun = $true
+        [void](Restart-UdpToRecovery -Context $context -Point $point)
+        Assert-Udp ($seen.Runs.Count -eq 2) 'A dry run does not restart the PC either'
     }
 
     Test-UdpGroup 'Runs' 'Steps that fail, and runs that are cut off' {
@@ -1111,14 +1188,21 @@ try {
             Update-UdpRestoreCard
             Assert-Udp ($text.Text -like 'This PC was put back to how it was on 27 December 2026, 15:30.*') 'and after a restore, that it worked'
 
+            $context.Sync.WindowsUpdate = 'waiting'
+            Update-UdpWelcomeStatus
+            $warned = (Get-UdpPageControl 'welcome' 'PreflightWarningsText').Text
+            $context.Sync.WindowsUpdate = ''
+            Update-UdpWelcomeStatus
+            Assert-Udp ($warned -like '*"Update and restart"*' -and (Get-UdpPageControl 'welcome' 'PreflightWarningsText').Text -notlike '*Update and restart*') 'It asks to let Windows finish its updates first'
+
+            $look = { param($Points) $script:UdpRestore.Job.Shared.Result = $Points; $script:UdpRestore.Job.Shared.Done = $true; Update-UdpRestoreWindow }
             $window = New-UdpRestoreWindow -Context $context
             $r = $script:UdpRestore
             $c = $r.Controls
-            $r.Job.Shared.Result = @($windows, $new, $old)
-            $r.Job.Shared.Done = $true
             $early = $c.RestoreButton.IsEnabled
-            Update-UdpRestoreWindow
+            & $look @($windows, $new, $old)
             Assert-Udp (-not $early -and $c.RestoreButton.IsEnabled -and ((@($c.PointList.Children | ForEach-Object { $_.Tag.Number }) -join ',') -eq '9,4,12') -and (Get-UdpRestoreChoice).Number -eq 9) 'UDP''s own restore points come first, and the newest one is chosen'
+            Assert-Udp ($c.PointList.Children[2].Content.Text -like '*Windows Update (made after UDP''s changes*' -and $c.PointList.Children[0].Content.Text -notlike '*made after*' -and $c.RecoveryCard.Visibility -eq 'Collapsed') 'One that Windows made after the run is marked: it would undo nothing'
             $c.PointList.Children[1].IsChecked = $true
             & $press $c.RestoreButton
             $refused = $seen.Asked -eq 1 -and $seen.Jobs.Count -eq 1
@@ -1133,6 +1217,30 @@ try {
             Assert-Udp ($c.WarningText.Text -like '*0x80070422*Nothing was changed.*' -and $c.WindowsButton.Visibility -eq 'Visible' -and $c.RestoreButton.IsEnabled) 'If it fails, UDP says so and offers Windows'' own System Restore'
             & $press $c.WindowsButton
             Assert-Udp ($seen.Opened[-1] -like '*\rstrui.exe *') 'which its button opens'
+
+            # An update begins between the look and the click.
+            $jobs = $seen.Jobs.Count
+            & $press $c.RestoreButton
+            & $look (New-UdpStepResult -Status Skipped -Message 'Windows has just begun to install an update. Nothing was restored yet.')
+            Assert-Udp ($r.Mode -eq 'look' -and $seen.Jobs.Count -eq $jobs + 2 -and $seen.Jobs[-1] -eq 'Get-UdpRestorePoints' -and -not $c.RestoreButton.IsEnabled) 'When a Windows update has begun meanwhile, UDP looks again'
+            $changed = [pscustomobject]@{ Number = 9; Name = $new.Name; Date = $new.Date; Own = $true; Updated = $true }
+            & $look @($windows, $changed)
+            Assert-Udp ($c.RecoveryCard.Visibility -eq 'Visible' -and $c.RecoveryPointText.Text -like "*`"$($new.Name)`"*" -and $c.RestoreButton.Content -like 'Restart into the recovery menu*' -and $c.StatusText.Text -like 'Windows has just begun*') 'and shows the way through the recovery menu'
+            $c.PointList.Children[1].IsChecked = $true
+            $simple = $c.RecoveryCard.Visibility
+            $c.PointList.Children[0].IsChecked = $true
+            & $press $c.RestoreButton
+            Assert-Udp ($simple -eq 'Collapsed' -and $seen.Jobs[-1] -eq 'Restart-UdpToRecovery 9') 'only for the restore points that need it'
+            & $look (New-UdpStepResult -Status Failed -Message 'Windows did not restart into its recovery menu (code 1190).')
+            Assert-Udp ($c.WarningText.Text -like '*1190*Shift*' -and $c.WindowsButton.Visibility -eq 'Collapsed') 'If that fails, UDP does not offer the way that can end in a blue screen'
+            $window.Close()
+
+            $window = New-UdpRestoreWindow -Context $context
+            & $look @($windows)
+            $c = $script:UdpRestore.Controls
+            $none = -not (Get-UdpRestoreChoice) -and -not $c.RestoreButton.IsEnabled
+            $c.PointList.Children[0].IsChecked = $true
+            Assert-Udp ($none -and $c.RestoreButton.IsEnabled -and $c.WarningText.Text -like 'UDP''s own restore point is gone*') 'When only later ones are left, UDP says that they do not help and chooses none'
             $window.Close()
             $window = New-UdpRestoreWindow -Context $context
             $script:UdpRestore.Job.Shared.Done = $true

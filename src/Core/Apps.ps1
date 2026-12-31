@@ -309,7 +309,7 @@ function Get-UdpWingetIds {
         Write-UdpLog "winget $Version is too old to say which programs it has. UDP looks a program up when you put it back." -Level Detail
         return $null
     }
-    $text = Get-UdpProcessText -FilePath $winget -ArgumentList @('list', '--source', 'winget', '--details', '--accept-source-agreements', '--disable-interactivity')
+    $text = Get-UdpProcessText -FilePath $winget -ArgumentList @('list', '--source', 'winget', '--details', '--accept-source-agreements', '--disable-interactivity') -RetryCode $script:WingetCodes.InternalError
     if (-not $text) { return $null }
     $ids = ConvertFrom-UdpWingetDetails -Text $text
     if ($ids.Count -eq 0) { return $null }
@@ -338,6 +338,7 @@ function Invoke-UdpAppWatch {
     param([Parameter(Mandatory)][hashtable]$Context, [string]$By = '')
     if ($Context.Sync) {
         $Context.Sync.RestoreOutcome = Get-UdpRestoreOutcome
+        $Context.Sync.WindowsUpdate = Get-UdpWindowsUpdateState
         try { $Context.Sync.RestorePoints = @(Get-UdpRestorePoints) }
         catch { Write-UdpLog "Windows does not list its restore points: $($_.Exception.Message)" -Level Detail }
     }

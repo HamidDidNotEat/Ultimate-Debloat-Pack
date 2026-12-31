@@ -255,8 +255,9 @@ function Get-UdpWin11DebloatOutcome {
             # Win11Debloat gives winget 10 seconds to say that the app is gone and counts no answer, or
             # no winget, as a failure. Ask again without a rush before calling it one.
             if ($failed -eq 0) { continue }
-            if (-not (Get-UdpWingetPath)) { $outcome.Unknown += $name }
-            elseif (Test-UdpWingetPackageInstalled -Id $id) { $outcome.Left += $name }
+            $state = Get-UdpWingetPackageState -Id $id
+            if ($state -eq 'Unknown') { $outcome.Unknown += $name }
+            elseif ($state -eq 'Installed') { $outcome.Left += $name }
         }
         elseif (@($installed -like "*$id*").Count -gt 0) { $outcome.Left += $name }
     }

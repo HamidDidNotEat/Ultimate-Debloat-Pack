@@ -25,13 +25,18 @@ function Test-UdpInternet {
 function Get-UdpWingetVersion {
     $winget = Get-Command winget.exe -ErrorAction SilentlyContinue
     if (-not $winget) { return $null }
-    try {
-        # Collect all output before taking the first line: stopping the pipeline early would
-        # end winget and turn its exit code into -1.
-        $output = @(& $winget.Source --version 2>$null)
-        if ($LASTEXITCODE -eq 0 -and $output.Count -gt 0) { return ([string]$output[0]).Trim() }
+    # winget is there, but does not answer now and then, while another program uses it too. One failed
+    # question must not mean "no winget" for as long as UDP is open.
+    foreach ($attempt in 1..3) {
+        try {
+            # Collect all output before taking the first line: stopping the pipeline early would
+            # end winget and turn its exit code into -1.
+            $output = @(& $winget.Source --version 2>$null)
+            if ($LASTEXITCODE -eq 0 -and $output.Count -gt 0) { return ([string]$output[0]).Trim() }
+        }
+        catch { }
+        if ($attempt -lt 3) { Start-Sleep -Milliseconds 300 }
     }
-    catch { }
     return $null
 }
 

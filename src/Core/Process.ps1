@@ -178,8 +178,9 @@ function Invoke-UdpProcess {
 # Asks a console program something and returns the text it prints, or nothing when it fails or takes
 # too long. Without a line in the log or on the Run page: for questions in the background, whose
 # answer can be long and is nobody else's business (a list of installed programs, for example).
+# $RetryCode: an exit code that passes by itself. The program is then asked again, up to $Retries times.
 function Get-UdpProcessText {
-    param([Parameter(Mandatory)][string]$FilePath, [string[]]$ArgumentList, [int]$TimeoutSeconds = 90)
+    param([Parameter(Mandatory)][string]$FilePath, [string[]]$ArgumentList, [int]$TimeoutSeconds = 90, [int]$RetryCode = 0, [int]$Retries = 2)
 
     $start = New-Object System.Diagnostics.ProcessStartInfo($FilePath, (Join-UdpArguments -ArgumentList $ArgumentList))
     $start.UseShellExecute = $false
@@ -194,6 +195,10 @@ function Get-UdpProcessText {
             $process.Kill()
             Write-UdpLog "$(Split-Path -Leaf $FilePath) $($ArgumentList[0]) did not answer within $TimeoutSeconds seconds." -Level Detail
             return $null
+        }
+        if ($process.ExitCode -ne 0 -and $process.ExitCode -eq $RetryCode -and $Retries -gt 0) {
+            Start-Sleep -Milliseconds 700
+            return (Get-UdpProcessText -FilePath $FilePath -ArgumentList $ArgumentList -TimeoutSeconds $TimeoutSeconds -RetryCode $RetryCode -Retries ($Retries - 1))
         }
         if ($process.ExitCode -ne 0) {
             Write-UdpLog ("$(Split-Path -Leaf $FilePath) $($ArgumentList[0]) had no answer (code 0x{0:X8})." -f $process.ExitCode) -Level Detail

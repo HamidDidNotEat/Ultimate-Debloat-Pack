@@ -223,7 +223,7 @@ function Find-UdpWingetId {
     $plain = $Name -replace '\s*\((?=[^)]*(x64|x86|arm64|64-bit|32-bit|[a-z]{2}-[A-Z]{2}|User|Machine))[^)]*\)', '' -replace '(?<![\w.])v?\d+(\.\d+)+[\w.+-]*', ''
     $plain = (($plain -replace '\s+', ' ') -replace '[\s-]+$', '').Trim()
     foreach ($try in @($plain, $Name | Where-Object { $_ } | Select-Object -Unique)) {
-        $text = Get-UdpProcessText -FilePath $winget -ArgumentList @('show', '--name', $try, '--exact', '--source', 'winget', '--accept-source-agreements', '--disable-interactivity')
+        $text = Get-UdpProcessText -FilePath $winget -ArgumentList @('show', '--name', $try, '--exact', '--source', 'winget', '--accept-source-agreements', '--disable-interactivity') -RetryCode $script:WingetCodes.InternalError
         if ($text -notmatch '(?m)^\S.*\[([^\[\]\s]+)\]\s*$') { continue }
         $id = $Matches[1]
         # The labels follow the language of Windows, so any line may be the one with the maker.

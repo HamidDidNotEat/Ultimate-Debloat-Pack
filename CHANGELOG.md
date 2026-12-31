@@ -7,6 +7,9 @@ All notable changes to Ultimate Debloat Pack are listed here. The format follows
 ### Added
 
 - **Restore this PC.** A button on the first page goes back to the restore point from before UDP's changes: choose the moment, confirm, and Windows restarts and puts itself back. The window also says what comes back, what does not, and how to undo only a part. After the restore, UDP tells you whether it worked.
+  - If Windows has updated itself since that moment, UDP restarts the PC into Windows' recovery menu instead and shows the steps for it. Microsoft advises this, because such a restore can end in a blue screen when it is started from inside Windows.
+  - Restore points that Windows made after UDP's changes are marked: going back to them would undo nothing.
+- **UDP asks you to let Windows finish its updates first** when one is being installed or waits for a restart.
 - **The instructions stay on screen while you work in a tool.** They used to disappear when the tool opened. Now they stay in a small window at the right edge of the screen, in front of the others, and close together with the tool. The tool's own window is moved aside if they overlap. The steps you do in Windows' settings are shown the same way.
 - **Your settings file for ShutUp10++** can be chosen with a button. UDP checks it, says how many settings are in it, and keeps a copy for next time. Before, it had to be saved under a fixed name in UDP's folder, which did not work with the start command.
 - **Open the logs folder**, a button that is always there at the bottom left. The folder is hidden in Windows.
@@ -24,13 +27,13 @@ All notable changes to Ultimate Debloat Pack are listed here. The format follows
 
 ### Fixed
 
-- **Windows could delete the restore point without anybody noticing.** It deletes all of them at once when their room is full. UDP now gives them more room, checks at the end of the run and every time it opens whether its restore point still exists, and warns you if it does not.
+- **Windows could delete the restore point without anybody noticing.** It deletes all of them at once when their room is full, and one monthly Windows update can fill it. UDP now gives them more room (10% of the drive, between 20 and 50 GB, at most half of what is free), also in the settings of Windows 11's point-in-time restore, which would otherwise take that room back after the next start. It checks at the end of the run and every time it opens whether its restore point still exists, and warns you if it does not.
 - **Win11Debloat's own window:** UDP only knew that it was opened and closed. It now reads what Win11Debloat did, checks that the apps are gone, and says so if you closed it without applying anything.
 - **Default browser:** UDP opens the browser's own page in Settings, calls it what Windows calls it ("Firefox", not "Mozilla Firefox"), and looks afterwards whether it is the default.
 - **Downloads that broke off were taken for complete**, failed the safety check, and the tool was skipped. A file now counts only when every byte has arrived; a broken download continues where it stopped, a server that is silent for 30 seconds is asked again, and a damaged file is downloaded once more.
 - **GitHub's limit of 60 requests an hour** could stop Win11Debloat, Bulk Crap Uninstaller and the start command. The latest versions are now found without it.
 - **The start command** no longer falls back to an unchecked copy of the main branch, tries again when a download fails, and uses a new folder for every start.
-- **winget errors that pass by themselves** are tried once more.
+- **winget errors that pass by themselves** are tried once more. That includes the "internal error" winget gives when another program uses it at the same moment: UDP took it for "there is no winget" until it was opened again, and could have removed a tool of yours after the run, thinking that it had installed it itself.
 - **Win11Debloat's own window never opened** on PCs without winget.
 - **Two open UDPs deleted each other's files.** Only one can be open now.
 - **No internet at the start** switched the steps off for good. They now come back as soon as the PC is online, and the summary names the ones that are waiting.

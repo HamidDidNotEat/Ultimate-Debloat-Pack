@@ -85,7 +85,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\UDP.ps1 -RevertBrowser
 - **Official sources only.** Nothing third-party is bundled. Every tool is downloaded at run time from the address in [`config/tools.json`](config/tools.json).
 - **Verified before it runs.** Digital signatures are checked against the expected publisher, and published SHA256 checksums are compared. A file that fails its check is deleted, downloaded once more, and never run if it fails again.
 - **Safety net first.** A System Restore point is created before any change. A failed step never crashes the run: UDP asks whether to try again, continue or stop.
-- **Restore this PC** (from v0.1.20). One button on the first page puts Windows back to how it was before UDP. UDP also makes sure that Windows keeps enough room for the restore point, and tells you if Windows has deleted it. [More](docs/undo.md)
+- **Restore this PC** (from v0.1.20). One button on the first page puts Windows back to how it was before UDP. UDP also makes sure that Windows keeps enough room for the restore point, tells you if Windows has deleted it, and leads you through Windows' recovery menu when an update makes that the safer way. [More](docs/undo.md)
 - **Dry run.** See exactly what would happen, without changing anything.
 - **Made for real connections.** Downloads that break off continue where they stopped, a silent server is not waited for forever, and you see the progress and can skip.
 - **Picks up where it stopped.** If Windows restarts in the middle of a run, UDP opens again after you sign in and offers to do the rest.
