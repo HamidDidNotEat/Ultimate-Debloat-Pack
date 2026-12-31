@@ -95,6 +95,18 @@ function Get-UdpInstalledStoreApps {
     }
 }
 
+# Without what is no app of yours: parts of Windows that come and go by themselves (config/apps.json),
+# tools that UDP installed for this run only, and the empty package with version 0.0.0.0 that Windows
+# keeps in the place of some discontinued apps. Dev Home's even carries the name "Power Automate".
+function Select-UdpCountedApps {
+    param([Parameter(Mandatory)][hashtable]$Context, [object[]]$Apps)
+    $ignore = @($Context.Config.apps.ignore) + @($Context.OwnTools) | Where-Object { $_ }
+    foreach ($app in $Apps) {
+        if (-not $app -or ((Test-UdpStoreApp $app) -and $app.version -eq '0.0.0.0')) { continue }
+        if (@($ignore | Where-Object { $app.id -like $_ -or $app.name -like $_ }).Count -eq 0) { $app }
+    }
+}
+
 # Both lists. A list that could not be read is $null, never empty: an empty one would mean that
 # everything was uninstalled.
 function Get-UdpInstalledApps {
@@ -109,14 +121,8 @@ function Get-UdpInstalledApps {
         }
         catch { Write-UdpLog "Windows did not list its $($part[2]): $($_.Exception.Message)" -Level Warning }
     }
-    # Parts of Windows that come and go by themselves, and tools that UDP installed for this run only.
-    $ignore = @($Context.Config.apps.ignore) + @($Context.OwnTools) | Where-Object { $_ }
     foreach ($part in 'Programs', 'Store') {
-        if ($null -eq $found[$part]) { continue }
-        $found[$part] = @($found[$part] | Where-Object {
-                $app = $_
-                @($ignore | Where-Object { $app.id -like $_ -or $app.name -like $_ }).Count -eq 0
-            })
+        if ($null -ne $found[$part]) { $found[$part] = @(Select-UdpCountedApps -Context $Context -Apps $found[$part]) }
     }
     return $found
 }
@@ -224,6 +230,9 @@ function Update-UdpAppList {
 
     $changes = Invoke-UdpWithAppList -Context $Context -Action {
         $list = Read-UdpAppList
+        # Also what an earlier version of UDP noted: something that does not count is not uninstalled.
+        $list.Installed = @(Select-UdpCountedApps -Context $Context -Apps $list.Installed)
+        $list.Removed = @(Select-UdpCountedApps -Context $Context -Apps $list.Removed)
         $found = Get-UdpInstalledApps -Context $Context
         # What could not be read this time counts as unchanged.
         if ($null -eq $found.Programs) { $found.Programs = @($list.Installed | Where-Object { -not (Test-UdpStoreApp $_) }) }
@@ -290,10 +299,16 @@ function ConvertFrom-UdpWingetDetails {
 }
 
 # Asks winget which installed programs it has. An uninstalled program cannot be asked about any more,
-# so this is done ahead. Returns nothing when winget cannot tell (it is missing, or older than 1.28).
+# so this is done ahead. Returns nothing when winget cannot tell (it is missing, or older than 1.28, as
+# on a new PC); UDP then looks a program up by its name when it is put back.
 function Get-UdpWingetIds {
+    param([string]$Version)
     $winget = Get-UdpWingetPath
     if (-not $winget) { return $null }
+    if ($Version -match '^v?(\d+)\.(\d+)' -and ([int]$Matches[1] -lt 1 -or ([int]$Matches[1] -eq 1 -and [int]$Matches[2] -lt 28))) {
+        Write-UdpLog "winget $Version is too old to say which programs it has. UDP looks a program up when you put it back." -Level Detail
+        return $null
+    }
     $text = Get-UdpProcessText -FilePath $winget -ArgumentList @('list', '--source', 'winget', '--details', '--accept-source-agreements', '--disable-interactivity')
     if (-not $text) { return $null }
     $ids = ConvertFrom-UdpWingetDetails -Text $text
@@ -317,13 +332,18 @@ function Set-UdpAppWingetIds {
     }
 }
 
-# When UDP opens, on a background thread: brings the list up to date and asks winget about the
-# programs. Returns what can be put back.
+# When UDP opens, on a background thread: looks at the restore points, brings the list up to date and
+# asks winget about the programs. Returns what can be put back.
 function Invoke-UdpAppWatch {
     param([Parameter(Mandatory)][hashtable]$Context, [string]$By = '')
+    if ($Context.Sync) {
+        $Context.Sync.RestoreOutcome = Get-UdpRestoreOutcome
+        try { $Context.Sync.RestorePoints = @(Get-UdpRestorePoints) }
+        catch { Write-UdpLog "Windows does not list its restore points: $($_.Exception.Message)" -Level Detail }
+    }
     Update-UdpAppList -Context $Context -By $By | Out-Null
     # After the look, because winget can take a while the first time it runs on a PC.
-    $ids = Get-UdpWingetIds
+    $ids = Get-UdpWingetIds -Version ([string]$Context.System.WingetVersion)
     if ($ids) { Set-UdpAppWingetIds -Context $Context -Ids $ids }
     $list = Invoke-UdpWithAppList -Context $Context -Action { Read-UdpAppList }
     $known = 'winget was not asked'

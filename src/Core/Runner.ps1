@@ -45,6 +45,16 @@ function New-UdpSync {
             # How many apps this run uninstalled, and whether UDP is still looking at what is installed.
             Uninstalled     = 0
             LookingAtApps   = $false
+            # The instructions that stay on screen while you work in a tool, and the part of the screen
+            # their window takes, so the tool can be moved out from under it (src\UI\GuideWindow.ps1).
+            Guide           = $null
+            GuideArea       = $null
+            # Windows deleted the restore point before the run was over.
+            RestoreLost     = $false
+            # Set by the first look at the PC: the restore points it has ($null when Windows does not
+            # say) and, after a restore, whether that worked (RestorePoint.ps1).
+            RestorePoints   = $null
+            RestoreOutcome  = $null
         })
 }
 
@@ -52,6 +62,8 @@ function New-UdpSync {
 # the runner until the user answers. Returns the Id of the clicked button (or a file path).
 # $Choices: objects with Name, Description and Checked, shown as tick boxes below the text. What the
 # user ticks is written to their Checked.
+# $Beside: you do what the text says in another window (Windows' settings, a website). The text then
+# stays next to that window instead of inside UDP's own.
 function Request-UdpDecision {
     param(
         [Parameter(Mandatory)][hashtable]$Context,
@@ -60,7 +72,8 @@ function Request-UdpDecision {
         [Parameter(Mandatory)][string]$Body,
         [object[]]$Buttons,
         [object[]]$Choices,
-        [string]$FileFilter
+        [string]$FileFilter,
+        [switch]$Beside
     )
 
     $sync = $Context.Sync
@@ -85,9 +98,12 @@ function Request-UdpDecision {
         Buttons    = @($Buttons)
         Choices    = @($Choices | Where-Object { $_ })
         FileFilter = $FileFilter
+        Beside     = [bool]$Beside
     }
     [void]$sync.ResponseEvent.WaitOne()
     $answer = [string]$sync.Response
+    # The guide of a tool stays on screen until the tool is closed (Process.ps1).
+    if ($Kind -eq 'Briefing' -and $answer -eq 'launch') { $sync.Guide = [pscustomobject]@{ Id = $sync.Request.Id; Title = $Title; Body = $Body } }
     $sync.Request = $null
     Write-UdpLog "Answer: $answer" -Level Detail
     return $answer
@@ -193,7 +209,10 @@ function Invoke-UdpStep {
         $result = New-UdpStepResult -Status Failed -Message $_.Exception.Message
         Write-UdpLog ($_ | Out-String).Trim() -Level Error
     }
-    finally { $Context.CurrentStepId = $null }
+    finally {
+        $Context.CurrentStepId = $null
+        $sync.Guide = $null
+    }
 
     $level = @{ Success = 'Success'; Partial = 'Warning'; Skipped = 'Warning'; Failed = 'Error' }[$result.Status]
     Write-UdpLog "$($Step.Name): $($result.Status). $($result.Message)" -Level $level
@@ -342,6 +361,7 @@ function Invoke-UdpRun {
     Stop-UdpPreparation -Context $Context
     Invoke-UdpCleanup -Context $Context
     if ($uninstaller) { $sync.Uninstalled += Save-UdpUninstalledApps -Context $Context -By $uninstaller }
+    if (-not $Context.DryRun) { $sync.RestoreLost = -not (Test-UdpRestorePointKept -Context $Context) }
     $sync.CurrentStep = 'Done'
     $sync.Progress = 100
     Write-UdpLog "UDP run finished. Log file: $($Context.LogFile)" -Level Step
@@ -381,6 +401,7 @@ function Start-UdpRunner {
         }
         finally {
             try { Stop-UdpPreparation -Context $Context } catch { }
+            $Context.Sync.Guide = $null
             $Context.Sync.Finished = $true
         }
     }

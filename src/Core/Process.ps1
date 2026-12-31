@@ -288,6 +288,8 @@ function Invoke-UdpInteractiveProcess {
         # 2. Until it is closed. A tool can also close its window and stay behind without one (in the
         #    notification area, for example), and UDP must not wait for that forever.
         $gone = [System.Diagnostics.Stopwatch]::StartNew()
+        # How often each of its windows was seen. A new window first gets a second to find its size.
+        $looks = @{}
         while ($true) {
             $ids = @(Get-UdpOtherProcessIds -Name $WaitForProcessName)
             if (-not $process.HasExited) { $ids += $process.Id }
@@ -298,9 +300,16 @@ function Invoke-UdpInteractiveProcess {
                 continue
             }
             $empty = 0
-            if (Test-UdpProcessWindow -ProcessId $ids) {
+            $windows = @(Get-UdpProcessWindow -ProcessId $ids)
+            if ($windows.Count -gt 0) {
                 if ($gone.Elapsed.TotalSeconds -ge $GoneSeconds) { Stop-UdpActivity }
                 $gone.Restart()
+                $area = $script:UdpLogContext.Sync.GuideArea
+                foreach ($window in $windows) {
+                    if (-not $area -or $looks["$window"] -gt 2) { continue }
+                    $looks["$window"]++
+                    if ($looks["$window"] -eq 3) { [void](Move-UdpWindowBeside -Window $window -Area $area) }
+                }
             }
             elseif ($gone.Elapsed.TotalSeconds -ge $GoneSeconds) {
                 Set-UdpActivity -Text "$Label has no window any more but is still running. If you are done with it, go on with the next step." -Button 'Go on'
@@ -312,7 +321,11 @@ function Invoke-UdpInteractiveProcess {
             Start-Sleep -Milliseconds 500
         }
     }
-    finally { Stop-UdpActivity }
+    finally {
+        Stop-UdpActivity
+        # The tool is closed, so its instructions go too.
+        if ($script:UdpLogContext.Sync) { $script:UdpLogContext.Sync.Guide = $null }
+    }
 
     $open = Format-UdpDuration $watch.Elapsed
     if ($shown) { Write-UdpLog "$name was closed; it was open for $open" -Level Detail }
@@ -354,14 +367,49 @@ function Stop-UdpStartedProcess {
     }
 }
 
-# True when one of these processes has a window, minimized or not. Much lighter than
+# The main window of each of these processes that has one, minimized or not. Much lighter than
 # Test-UdpWindowShown, so it can be asked the whole time a tool is open.
-function Test-UdpProcessWindow {
+function Get-UdpProcessWindow {
     param([int[]]$ProcessId)
     foreach ($process in @(Get-Process -Id $ProcessId -ErrorAction SilentlyContinue)) {
-        if ($process.MainWindowHandle -ne [IntPtr]::Zero) { return $true }
+        if ($process.MainWindowHandle -ne [IntPtr]::Zero) { $process.MainWindowHandle }
     }
-    return $false
+}
+
+function Test-UdpProcessWindow {
+    param([int[]]$ProcessId)
+    return (@(Get-UdpProcessWindow -ProcessId $ProcessId).Count -gt 0)
+}
+
+# Moves a tool's window out from under UDP's instructions, which are at the right edge of the screen
+# ($Area, in pixels). Only when the two overlap; it is made narrower only when there is not enough room
+# next to them. Returns whether it was moved. With UI Automation, like Test-UdpWindowShown below.
+function Move-UdpWindowBeside {
+    param([Parameter(Mandatory)][IntPtr]$Window, [Parameter(Mandatory)]$Area)
+    try {
+        Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, System.Windows.Forms, System.Drawing
+        $element = [System.Windows.Automation.AutomationElement]::FromHandle($Window)
+        $tool = $element.Current.BoundingRectangle
+        if ($tool.IsEmpty -or -not $tool.IntersectsWith($Area)) { return $false }
+        $pattern = $null
+        if (-not $element.TryGetCurrentPattern([System.Windows.Automation.TransformPattern]::Pattern, [ref]$pattern) -or -not $pattern.Current.CanMove) { return $false }
+        $middle = New-Object System.Drawing.Point([int]($Area.Left + $Area.Width / 2), [int]($Area.Top + $Area.Height / 2))
+        $left = [System.Windows.Forms.Screen]::FromPoint($middle).WorkingArea.Left
+        $room = $Area.Left - $left
+        # You moved the instructions to the left side, or the screen is small: both windows stay as they are.
+        if ($room -lt 600) { return $false }
+        if ($tool.Width -gt $room) {
+            if (-not $pattern.Current.CanResize) { return $false }
+            $pattern.Resize($room, $tool.Height)
+            $tool = $element.Current.BoundingRectangle
+        }
+        $pattern.Move([math]::Max($left, $left + ($room - $tool.Width) / 2), $tool.Top)
+        return $true
+    }
+    catch {
+        # It stays where it is: the instructions can be moved too.
+        return $false
+    }
 }
 
 # True when one of these processes shows a window a person can see: a top-level window on screen

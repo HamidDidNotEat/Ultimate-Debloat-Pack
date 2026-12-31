@@ -255,12 +255,13 @@ function Complete-UdpPutBack {
         $row = $p.StepRows[$result.Key]
         Set-UdpStepRowState -Row $row -Status $result.Status -Message $result.Message
         # The way out when UDP could not install it.
-        if ($result.Status -eq 'Failed' -and $result.Way.Page) { [void]$c.RunList.Children.Insert($c.RunList.Children.IndexOf($row.Root) + 1, (New-UdpPageButton -Way $result.Way -Left 28)) }
+        if ($result.Status -in 'Failed', 'Partial' -and $result.Way.Page) { [void]$c.RunList.Children.Insert($c.RunList.Children.IndexOf($row.Root) + 1, (New-UdpPageButton -Way $result.Way -Left 28)) }
     }
     $back = @($results | Where-Object { $_.Status -eq 'Success' }).Count
     $c.TitleText.Text = 'Done'
     $c.Subtitle.Text = "$back of $($p.StepRows.Count) apps are back."
     if ($p.StepRows.Count -eq 1 -and $back -eq 1) { $c.Subtitle.Text = 'The app is back.' }
+    if (@($results | Where-Object { $_.Status -eq 'Partial' }).Count -gt 0) { $c.Subtitle.Text = 'Look at the orange notes: something there needs your attention.' }
     if ($p.Context.DryRun) { $c.Subtitle.Text = 'Dry run: nothing was installed. The log shows what UDP would have done.' }
     if ($problem) { $c.Subtitle.Text = "UDP stopped because of an unexpected error: $problem" }
     $c.StatusText.Text = ''

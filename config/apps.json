@@ -28,7 +28,7 @@
     "notes": "The Office Deployment Tool, the same file as winget's Microsoft.Office package. That package always installs the enterprise edition. Microsoft says that Office cannot be activated with the wrong product ID, so UDP runs the setup itself, without a window as winget does, with the product that was on the PC. Product IDs: https://learn.microsoft.com/troubleshoot/microsoft-365-apps/office-suite-issues/product-ids-supported-office-deployment-click-to-run. OneDrive and Teams are left out because they have entries of their own below."
   },
   "ignoreNotes": "Parts that Windows and winget add, update and remove by themselves.",
-  "ignore": [ "Store\\Microsoft.WindowsAppRuntime.*", "Store\\Microsoft.WinAppRuntime.*", "Store\\MicrosoftCorporationII.WinAppRuntime.*", "Store\\Microsoft.Winget.Source*" ],
+  "ignore": [ "Store\\Microsoft.WindowsAppRuntime.*", "Store\\Microsoft.WinAppRuntime.*", "Store\\MicrosoftCorporationII.WinAppRuntime.*", "Store\\Microsoft.Winget.Source*", "HKLM*\\*.sdb" ],
   "appsNotes": [
     "name, text      shown under \"Not in the list?\" while the app is not on the PC (suggest: false keeps it out of there)",
     "packages        its Store package names",
@@ -39,14 +39,18 @@
     "page            what UDP opens on a PC without winget",
     "office          its product ID for Microsoft's Office setup",
     "note, after     shown with an uninstalled app, and once it is back",
-    "windows11       only for Windows 11"
+    "windows11       only for Windows 11",
+    "storeOnly       winget cannot install it, so UDP opens its page in the Microsoft Store",
+    "parts           other packages it needs, with their Store IDs: they come back together with it; partNote is shown when only such a part was uninstalled",
+    "showName        its own name in Windows says little, so UDP shows the name in here",
+    "offBy           Windows settings that keep it switched off although it is installed. Tools such as ShutUp10++ set them, and UDP says so when the app is back"
   ],
   "apps": [
     { "name": "Microsoft 365", "text": "Word, Excel, PowerPoint, Outlook and OneNote, for people with a Microsoft 365 subscription.", "office": "O365HomePremRetail", "appPath": "Winword.exe", "after": "Open Word and sign in with the Microsoft account that has your subscription." },
     { "name": "OneNote", "text": "Microsoft's notebook app. It is free and works without Microsoft 365.", "store": "XPFFZHVGQWWLHB", "appPath": "OneNote.exe", "program": "^Microsoft OneNote\\b", "replaces": ["Microsoft.Office.OneNote"], "replacesNote": "You get today's OneNote: since October 2025, the old one can only show notes.", "after": "Open OneNote and sign in with the account your notes belong to." },
     { "name": "Microsoft 365 Copilot", "text": "Microsoft's start page for Microsoft 365. Word, Excel and OneNote are not part of it.", "store": "9WZDNCRD29V9", "packages": ["Microsoft.MicrosoftOfficeHub"], "note": "Word, Excel and OneNote are not part of it." },
-    { "name": "Microsoft Store", "text": "Installs apps and keeps them up to date.", "store": "9WZDNCRFJBMP", "packages": ["Microsoft.WindowsStore"] },
-    { "name": "Microsoft OneDrive", "text": "Keeps your files in Microsoft's cloud.", "winget": "Microsoft.OneDrive", "page": "https://www.microsoft.com/microsoft-365/onedrive/download", "program": "^Microsoft OneDrive$" },
+    { "name": "Microsoft Store", "text": "Installs apps and keeps them up to date.", "store": "9WZDNCRFJBMP", "packages": ["Microsoft.WindowsStore"], "offBy": [ { "key": "HKLM:\\SOFTWARE\\Policies\\Microsoft\\WindowsStore", "name": "RemoveWindowsStore", "value": 1 }, { "key": "HKCU:\\SOFTWARE\\Policies\\Microsoft\\WindowsStore", "name": "RemoveWindowsStore", "value": 1 } ] },
+    { "name": "Microsoft OneDrive", "text": "Keeps your files in Microsoft's cloud.", "winget": "Microsoft.OneDrive", "page": "https://www.microsoft.com/microsoft-365/onedrive/download", "program": "^Microsoft OneDrive$", "offBy": [ { "key": "HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\OneDrive", "name": "DisableFileSyncNGSC", "value": 1 } ] },
     { "name": "Outlook", "text": "E-mail and calendar.", "store": "9NRX63209R7B", "packages": ["Microsoft.OutlookForWindows"], "replaces": ["microsoft.windowscommunicationsapps"], "replacesNote": "You get Outlook, which took the place of Mail and Calendar." },
     { "name": "Microsoft Teams", "text": "Chat and video calls.", "winget": "Microsoft.Teams", "page": "https://www.microsoft.com/microsoft-teams/group-chat-software", "packages": ["MSTeams"], "replaces": ["MicrosoftTeams"], "replacesNote": "You get today's Teams." },
     { "name": "Microsoft Edge", "text": "Microsoft's web browser.", "winget": "Microsoft.Edge", "page": "https://www.microsoft.com/en-us/edge", "program": "^Microsoft Edge$" },
@@ -55,7 +59,7 @@
     { "name": "Microsoft Visual C++ Redistributable (x86)", "text": "Many older programs and games need it.", "winget": "Microsoft.VCRedist.2015+.x86", "page": "https://learn.microsoft.com/cpp/windows/latest-supported-vc-redist", "program": "^Microsoft Visual C\\+\\+ (2015|2017|2019|2022|v14)\\b.*\\(x86\\)" },
     { "name": "Xbox", "text": "Microsoft's app for PC games.", "store": "9MV0B5HZVK9Z", "packages": ["Microsoft.GamingApp"] },
     { "name": "Xbox Identity Provider", "text": "Some games need it to sign in to Xbox.", "store": "9WZDNCRD1HKW", "packages": ["Microsoft.XboxIdentityProvider"] },
-    { "name": "Game Bar", "text": "Records games and shows how fast they run (Windows key + G).", "store": "9NZKPSTSNW4P", "packages": ["Microsoft.XboxGamingOverlay"] },
+    { "name": "Game Bar", "text": "Records games and shows how fast they run (Windows key + G).", "store": "9NZKPSTSNW4P", "packages": ["Microsoft.XboxGamingOverlay"], "offBy": [ { "key": "HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\GameDVR", "name": "AllowGameDVR", "value": 0 } ] },
     { "name": "Calculator", "text": "", "store": "9WZDNCRFHVN5", "packages": ["Microsoft.WindowsCalculator"] },
     { "name": "Photos", "text": "Shows your pictures.", "store": "9WZDNCRFJBH4", "packages": ["Microsoft.Windows.Photos"] },
     { "name": "Snipping Tool", "text": "Takes screenshots.", "store": "9MZ95KL8MR0L", "packages": ["Microsoft.ScreenSketch"] },
@@ -68,13 +72,13 @@
     { "name": "Sticky Notes", "text": "", "store": "9NBLGGH4QGHW", "packages": ["Microsoft.MicrosoftStickyNotes"] },
     { "name": "Microsoft To Do", "text": "Lists and reminders.", "store": "9NBLGGH5R558", "packages": ["Microsoft.Todos"] },
     { "name": "Weather", "text": "", "store": "9WZDNCRFJ3Q2", "packages": ["Microsoft.BingWeather"] },
-    { "name": "Widgets", "text": "The board with weather and news on the taskbar.", "store": "9MSSGKG348SP", "packages": ["MicrosoftWindows.Client.WebExperience"], "windows11": true },
+    { "name": "Widgets", "showName": true, "text": "The board with weather and news on the taskbar.", "store": "9MSSGKG348SP", "packages": ["MicrosoftWindows.Client.WebExperience"], "parts": { "Microsoft.WidgetsPlatformRuntime": "9N3RK8ZV2ZR8", "Microsoft.StartExperiencesApp": "9PC1H9VN18CM" }, "partNote": "A part of the widgets on the taskbar.", "after": "Restart Windows to see them on the taskbar.", "windows11": true, "offBy": [ { "key": "HKLM:\\SOFTWARE\\Policies\\Microsoft\\Dsh", "name": "AllowNewsAndInterests", "value": 0 } ] },
     { "name": "Phone Link", "text": "Shows your phone's messages and calls on this PC.", "store": "9NMPJ99VJBWV", "packages": ["Microsoft.YourPhone"] },
     { "name": "Terminal", "text": "The window for PowerShell and the command prompt.", "store": "9N0DX20HK701", "packages": ["Microsoft.WindowsTerminal"] },
     { "name": "Quick Assist", "text": "Lets someone you trust help you on this PC over the internet.", "store": "9P7BP5VNWKX5", "packages": ["MicrosoftCorporationII.QuickAssist"] },
     { "name": "Get Help", "text": "Windows' own troubleshooters need it.", "store": "9PKDZBMV1H3T", "packages": ["Microsoft.GetHelp"] },
     { "name": "Clipchamp", "text": "Video editor.", "store": "9P1J8S7CCWWT", "packages": ["Clipchamp.Clipchamp"] },
-    { "name": "Solitaire", "text": "", "store": "9WZDNCRFHWD2", "packages": ["Microsoft.MicrosoftSolitaireCollection"] },
+    { "name": "Solitaire", "text": "", "store": "9WZDNCRFHWD2", "storeOnly": true, "packages": ["Microsoft.MicrosoftSolitaireCollection"] },
     { "name": "Microsoft Copilot", "text": "Microsoft's AI assistant.", "store": "XP9CXNGPPJ97XX", "packages": ["Microsoft.Copilot"], "program": "^(Microsoft )?Copilot$" },
     { "name": "Windows App", "text": "Connects to other PCs.", "store": "9N1F85V9T8BN", "packages": ["MicrosoftCorporationII.Windows365"], "replaces": ["Microsoft.RemoteDesktop"], "replacesNote": "You get the Windows App, which took the place of Remote Desktop.", "suggest": false }
   ]

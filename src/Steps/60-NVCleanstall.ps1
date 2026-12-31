@@ -63,8 +63,18 @@ function Install-UdpNVCleanstallManually {
     if ($answer -ne 'open') { return $false }
 
     Start-Process $Tool.downloadPage
-    $file = Request-UdpDecision -Context $Context -Kind 'PickFile' -Title 'Select the NVCleanstall installer' -Body 'Select the NVCleanstall installer you just downloaded.' -FileFilter 'NVCleanstall installer|NVCleanstall*.exe|Programs|*.exe'
-    if (-not $file -or -not (Test-Path -LiteralPath $file)) { return $false }
+    $file = ''
+    while (-not $file) {
+        $answer = Request-UdpDecision -Context $Context -Kind 'Confirm' -Beside -Title 'Download NVCleanstall' -Body (
+            "1. On the TechPowerUp page, click Download and choose any server.`r`n" +
+            "2. Wait until the download is finished.`r`n" +
+            '3. Click "Choose the file" here and select the file you downloaded.') -Buttons @(
+            (New-UdpButton 'choose' 'Choose the file' -Primary),
+            (New-UdpButton 'skip' 'Skip'))
+        if ($answer -ne 'choose') { return $false }
+        $file = Request-UdpDecision -Context $Context -Kind 'PickFile' -Title 'Select the NVCleanstall installer' -Body 'Select the NVCleanstall installer you just downloaded.' -FileFilter 'NVCleanstall installer|NVCleanstall*.exe|Programs|*.exe'
+        if ($file -and -not (Test-Path -LiteralPath $file)) { return $false }
+    }
 
     $check = Test-UdpSignature -Path $file -ExpectedSigner $Tool.integrity.expectedSigner
     if (-not $check.Valid) {

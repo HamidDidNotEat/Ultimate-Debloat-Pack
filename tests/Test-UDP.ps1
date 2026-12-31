@@ -39,7 +39,7 @@ Write-Host "UDP self-test ($($PSVersionTable.PSEdition) $($PSVersionTable.PSVers
 # ------------------------------------------------------------------ syntax and encoding
 Write-Host 'Syntax and encoding'
 $sourceFiles = Get-ChildItem -Path $root -Recurse -File -Include '*.ps1', '*.bat', '*.xaml', '*.json', '*.yml' |
-    Where-Object { $_.FullName -notmatch '\\\.git\\' }
+    Where-Object { $_.FullName -notmatch '\\\.git\\' -and -not $_.FullName.StartsWith((Join-Path $root 'work\')) }
 foreach ($file in $sourceFiles) {
     $relative = $file.FullName.Substring($root.Length + 1)
     $bytes = [System.IO.File]::ReadAllBytes($file.FullName)
@@ -112,7 +112,9 @@ $badApps = @($knownApps | Where-Object {
         ($app.winget -and ($app.winget -notmatch '^\w+(\.[\w+]+)+$' -or -not $app.page)) -or
         # Without one of these UDP could not tell whether it is installed.
         -not ($app.packages -or $app.program -or $app.appPath) -or
-        ($app.replaces -and -not $app.replacesNote)
+        ($app.replaces -and -not $app.replacesNote) -or
+        ($app.parts -and (-not $app.partNote -or @($app.parts.PSObject.Properties | Where-Object { $_.Value -notmatch '^9[A-Z0-9]{11}$' }).Count -gt 0)) -or
+        @($app.offBy | Where-Object { $_ -and ($_.key -notmatch '^HK(LM|CU):\\SOFTWARE\\Policies\\' -or -not $_.name -or $null -eq $_.value) }).Count -gt 0
     } | ForEach-Object { $_.name })
 Assert-Udp ($badApps.Count -eq 0) "Every app in apps.json has one source, a way to recognise it and what goes with that ($($badApps -join ', '))"
 $badPatterns = @($knownApps | Where-Object { $_.program } | Where-Object { try { $null = [regex]::new($_.program); $false } catch { $true } })
@@ -491,6 +493,16 @@ if ($Online) {
             else { $address = "https://github.com/microsoft/winget-pkgs/tree/master/manifests/m/$($app.winget -replace '\.', '/')" }
             [pscustomobject]@{ App = $app; Package = $package; Answer = $client.GetAsync($address) }
         })
+    # What winget may install is a list of its own: an app can be in the Store and still not be on it.
+    $offers = @(foreach ($app in $context.Config.apps.apps) {
+            $ids = @(@($app.store) + @($app.parts.PSObject.Properties | ForEach-Object { $_.Value }) | Where-Object { $_ })
+            foreach ($id in $ids) { [pscustomobject]@{ App = $app; Id = $id; Answer = $client.GetAsync("https://storeedgefd.dsx.mp.microsoft.com/v9.0/packageManifests/${id}?market=US") } }
+        })
+    foreach ($offer in $offers) {
+        try { $text = $offer.Answer.GetAwaiter().GetResult().Content.ReadAsStringAsync().Result } catch { $text = '' }
+        $offered = $text -like '*"PackageIdentifier"*'
+        Assert-Udp ($offered -eq (-not $offer.App.storeOnly)) "$($offer.App.name): what apps.json says about winget and $($offer.Id) is right (winget offers it: $offered)"
+    }
     foreach ($question in $questions) {
         $app = $question.App
         try { $answer = $question.Answer.GetAwaiter().GetResult(); $status = [int]$answer.StatusCode } catch { $status = $_.Exception.GetBaseException().Message }

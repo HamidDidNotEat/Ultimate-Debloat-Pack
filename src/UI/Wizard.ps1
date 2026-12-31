@@ -165,6 +165,14 @@ function Initialize-UdpWelcomePage {
             catch { Write-UdpLog "Could not read the list of uninstalled apps: $($_.Exception.Message)" -Level Warning }
         })
 
+    (Get-UdpPageControl 'welcome' 'StartCommandText').Text = [string]$ctx.Config.project.startCommand
+    (Get-UdpPageControl 'welcome' 'OpenLogsButton').Add_Click({ Open-UdpLogFolder })
+    (Get-UdpPageControl 'welcome' 'RestoreButton').Add_Click({
+            $context = $script:Wizard.Context
+            $context.DryRun = [bool](Get-UdpPageControl 'welcome' 'DryRunCheck').IsChecked
+            Show-UdpRestoreWindow -Context $context -Owner $script:Wizard.Window
+        })
+
     $agree = Get-UdpPageControl 'welcome' 'AgreeCheck'
     $agree.Add_Checked({ Update-UdpNavigation })
     $agree.Add_Unchecked({ Update-UdpNavigation })
@@ -193,6 +201,32 @@ function Update-UdpPutBackCard {
     (Get-UdpPageControl 'welcome' 'PutBackText').Text = $text
 }
 
+# The welcome page's line about the restore point: after a restore, whether it worked; otherwise
+# whether UDP's restore point is still there.
+function Update-UdpRestoreCard {
+    $sync = $script:Wizard.Context.Sync
+    $text = ''
+    if ($sync.RestoreOutcome) {
+        $text = "Windows could not put this PC back to $(Format-UdpDate $sync.RestoreOutcome.Date). Nothing was changed."
+        if ($sync.RestoreOutcome.Worked) { $text = "This PC was put back to how it was on $(Format-UdpDate $sync.RestoreOutcome.Date). If an app is missing now, use ""Put apps back"" above." }
+    }
+    elseif ($null -ne $sync.RestorePoints) {
+        $own = @($sync.RestorePoints | Where-Object { $_.Own })
+        if ($own.Count -gt 0) { $text = "There is a restore point from before UDP's changes: $(Format-UdpDate $own[0].Date)." }
+        elseif (Test-UdpRestorePointMade -LastRun (Get-UdpState).LastRun) { $text = 'Windows has deleted UDP''s restore point meanwhile, so this PC cannot be put back in one step any more. Single parts can still be undone.' }
+    }
+    $line = Get-UdpPageControl 'welcome' 'RestoreText'
+    $line.Text = $text
+    if ($text) { $line.Visibility = 'Visible' } else { $line.Visibility = 'Collapsed' }
+}
+
+# The folder is hidden in Windows, so UDP opens it, with the log of this start selected.
+function Open-UdpLogFolder {
+    $log = $script:Wizard.Context.LogFile
+    if ($log -and (Test-Path -LiteralPath $log)) { Start-Process -FilePath explorer.exe -ArgumentList "/select,`"$log`"" }
+    else { Start-Process -FilePath explorer.exe -ArgumentList "`"$($script:Wizard.Context.LogDir)`"" }
+}
+
 # Looks at what is installed (src\Core\Apps.ps1) on a background thread, so UDP opens at once.
 function Start-UdpAppWatch {
     $context = $script:Wizard.Context
@@ -209,6 +243,7 @@ function Complete-UdpAppWatch {
     $script:Wizard.AppWatch = $null
     $script:Wizard.Context.Sync.LookingAtApps = $false
     Update-UdpPutBackCard -Items @($job.Shared.Result)
+    Update-UdpRestoreCard
     Stop-UdpBackground -Job $job
 }
 
@@ -294,17 +329,51 @@ function Initialize-UdpWin11DebloatPage {
     & $update
 }
 
-function Initialize-UdpShutUp10Page {
-    $path = Get-UdpShutUp10ConfigPath -Context $script:Wizard.Context
-    $note = Get-UdpPageControl 'shutup10' 'SilentNote'
-    $silent = Get-UdpPageControl 'shutup10' 'ModeSilent'
+# Your settings file and what is in it. The box only shows while UDP is to apply it.
+function Update-UdpShutUp10Page {
+    $context = $script:Wizard.Context
+    $path = Get-UdpShutUp10ConfigPath -Context $context
+    $text = 'No file chosen yet. Choose the settings file you exported from ShutUp10++ (its name ends in .cfg).'
     if (Test-Path -LiteralPath $path) {
-        $note.Text = "Settings file found: $path"
+        $info = Read-UdpShutUp10Config -Path $path
+        $text = "Your settings file is ready: $($info.Settings) settings, $($info.On) of them switched on."
+        if ($info.Problem) { $text = "The file $path cannot be used. $($info.Problem)" }
+        elseif ($path -ne (Get-UdpShutUp10ChosenPath -Context $context)) { $text += " It comes from $path." }
     }
-    else {
-        $note.Text = "Not available yet: no settings file at $path (see below)."
-        $silent.IsEnabled = $false
-    }
+    (Get-UdpPageControl 'shutup10' 'FileText').Text = $text
+    $forget = 'Collapsed'
+    if (Test-Path -LiteralPath (Get-UdpShutUp10ChosenPath -Context $context)) { $forget = 'Visible' }
+    (Get-UdpPageControl 'shutup10' 'ForgetFileButton').Visibility = $forget
+    $box = 'Collapsed'
+    if ((Get-UdpPageControl 'shutup10' 'ModeSilent').IsChecked) { $box = 'Visible' }
+    (Get-UdpPageControl 'shutup10' 'FileBox').Visibility = $box
+}
+
+# Windows' own window for choosing a file. (Dropping one from Explorer cannot work: Windows blocks that
+# for programs that run as administrator.)
+function Select-UdpShutUp10File {
+    $dialog = New-Object Microsoft.Win32.OpenFileDialog
+    $dialog.Title = 'Choose your ShutUp10++ settings file'
+    $dialog.Filter = 'ShutUp10++ settings|*.cfg|All files|*.*'
+    if (-not $dialog.ShowDialog($script:Wizard.Window)) { return }
+    Set-UdpShutUp10File -Path $dialog.FileName
+}
+
+function Set-UdpShutUp10File {
+    param([string]$Path)
+    try { Save-UdpShutUp10Config -Context $script:Wizard.Context -Path $Path }
+    catch { [System.Windows.MessageBox]::Show($_.Exception.Message, 'UDP', 'OK', 'Warning') | Out-Null }
+    Update-UdpShutUp10Page
+}
+
+function Initialize-UdpShutUp10Page {
+    foreach ($name in 'ModeGui', 'ModeSilent') { (Get-UdpPageControl 'shutup10' $name).Add_Checked({ Update-UdpShutUp10Page }) }
+    (Get-UdpPageControl 'shutup10' 'ChooseFileButton').Add_Click({ Select-UdpShutUp10File })
+    (Get-UdpPageControl 'shutup10' 'ForgetFileButton').Add_Click({
+            Remove-Item -LiteralPath (Get-UdpShutUp10ChosenPath -Context $script:Wizard.Context) -Force -ErrorAction SilentlyContinue
+            Update-UdpShutUp10Page
+        })
+    Update-UdpShutUp10Page
 }
 
 function Initialize-UdpBcuPage {
@@ -495,8 +564,7 @@ function Set-UdpWizardSelection {
     }
     if ($Selection.win11debloat.Mode -eq 'Window') { (Get-UdpPageControl 'win11debloat' 'ModeWindow').IsChecked = $true }
     (Get-UdpPageControl 'win11debloat' 'RemoveDefaultAppsCheck').IsChecked = [bool]$Selection.win11debloat.RemoveDefaultApps
-    $silent = Get-UdpPageControl 'shutup10' 'ModeSilent'
-    if ($Selection.shutup10.Mode -eq 'Silent' -and $silent.IsEnabled) { $silent.IsChecked = $true }
+    if ($Selection.shutup10.Mode -eq 'Silent' -and (Test-Path -LiteralPath (Get-UdpShutUp10ConfigPath -Context $script:Wizard.Context))) { (Get-UdpPageControl 'shutup10' 'ModeSilent').IsChecked = $true }
     if ($Selection.bcu.Mode -eq 'Install') { (Get-UdpPageControl 'bcu' 'ModeInstall').IsChecked = $true }
     # Choosing the browser fills its list of extensions, so it comes before them.
     $radio = @{ firefox = 'FirefoxRadio'; chrome = 'ChromeRadio'; brave = 'BraveRadio' }[[string]$Selection.browser.Browser]
@@ -658,6 +726,13 @@ function Show-UdpPageById {
 function Test-UdpPageCanLeave {
     param($Page)
     switch ($Page.Id) {
+        'shutup10' {
+            if (-not (Get-UdpPageControl 'shutup10' 'EnableCheck').IsChecked -or -not (Get-UdpPageControl 'shutup10' 'ModeSilent').IsChecked) { return $true }
+            if ((Read-UdpShutUp10Config -Path (Get-UdpShutUp10ConfigPath -Context $script:Wizard.Context)).Problem) {
+                [System.Windows.MessageBox]::Show('Please choose your settings file first, or let UDP open ShutUp10++ so you can choose the settings yourself.', 'UDP', 'OK', 'Information') | Out-Null
+                return $false
+            }
+        }
         'edge' {
             $warning = Get-UdpPageControl 'edge' 'NoBrowserWarning'
             if ($warning.Visibility -eq 'Visible' -and -not (Get-UdpPageControl 'edge' 'ConfirmNoBrowserCheck').IsChecked) {
@@ -765,7 +840,9 @@ function Complete-UdpRequest {
     $script:Wizard.Controls.Overlay.Visibility = 'Collapsed'
     # The buttons go with their question, so a key that is held down cannot press one again.
     $script:Wizard.Controls.OverlayButtons.Children.Clear()
+    if ($script:UdpGuide -and $sync.Request -and $script:UdpGuide.Guide.Id -eq $sync.Request.Id) { Close-UdpGuideWindow }
     if ($script:Wizard.LogWasExpanded) { $script:Wizard.Controls.LogExpander.IsExpanded = $true }
+    $script:Wizard.LogWasExpanded = $false
     # The step that asked reads what you ticked from the objects it sent (Request-UdpDecision).
     foreach ($box in $script:Wizard.ChoiceBoxes) { $box.Tag.Checked = [bool]$box.IsChecked }
     $script:Wizard.ChoiceBoxes = @()
@@ -825,12 +902,31 @@ function Add-UdpFormattedText {
     }
 }
 
+# The buttons of a question, the main one last.
+function Add-UdpRequestButtons {
+    param([Parameter(Mandatory)]$Panel, [object[]]$Buttons)
+    $Panel.Children.Clear()
+    $ordered = @($Buttons | Where-Object { -not $_.Primary }) + @($Buttons | Where-Object { $_.Primary })
+    foreach ($definition in $ordered) {
+        $button = New-Object System.Windows.Controls.Button
+        $button.Content = $definition.Label
+        $button.Tag = $definition.Id
+        $styleName = 'SecondaryButton'
+        if ($definition.Primary) { $styleName = 'PrimaryButton' }
+        $button.Style = [System.Windows.Application]::Current.FindResource($styleName)
+        $button.Add_Click({ Complete-UdpRequest -Answer ([string]$this.Tag) })
+        [void]$Panel.Children.Add($button)
+    }
+}
+
 function Show-UdpRequest {
     param($Request)
     $w = $script:Wizard
-    $c = $w.Controls
     $w.ShownRequestId = $Request.Id
     $w.ChoiceBoxes = @()
+
+    # Shown next to the window you work in (GuideWindow.ps1).
+    if ($Request.Beside) { return }
 
     if ($Request.Kind -eq 'PickFile') {
         $dialog = New-Object Microsoft.Win32.OpenFileDialog
@@ -842,6 +938,14 @@ function Show-UdpRequest {
         Complete-UdpRequest -Answer $answer
         return
     }
+    Show-UdpOverlay -Request $Request
+}
+
+# Shows a guide or question inside UDP's own window.
+function Show-UdpOverlay {
+    param([Parameter(Mandatory)]$Request)
+    $w = $script:Wizard
+    $c = $w.Controls
 
     # Fold the log away while a guide or question is shown, so it has room; it comes back afterwards.
     $w.LogWasExpanded = [bool]$c.LogExpander.IsExpanded
@@ -854,19 +958,10 @@ function Show-UdpRequest {
         $w.ChoiceBoxes += $box
         [void]$c.OverlayBody.Children.Add($box)
     }
+    $c.OverlayHint.Text = ''
+    if ($Request.Kind -eq 'Briefing') { $c.OverlayHint.Text = 'No need to remember this: these instructions stay on screen.' }
     $c.OverlayScroll.ScrollToTop()
-    $c.OverlayButtons.Children.Clear()
-    $ordered = @($Request.Buttons | Where-Object { -not $_.Primary }) + @($Request.Buttons | Where-Object { $_.Primary })
-    foreach ($definition in $ordered) {
-        $button = New-Object System.Windows.Controls.Button
-        $button.Content = $definition.Label
-        $button.Tag = $definition.Id
-        $styleName = 'SecondaryButton'
-        if ($definition.Primary) { $styleName = 'PrimaryButton' }
-        $button.Style = [System.Windows.Application]::Current.FindResource($styleName)
-        $button.Add_Click({ Complete-UdpRequest -Answer ([string]$this.Tag) })
-        [void]$c.OverlayButtons.Children.Add($button)
-    }
+    Add-UdpRequestButtons -Panel $c.OverlayButtons -Buttons $Request.Buttons
     $c.Overlay.Visibility = 'Visible'
     Show-UdpWindowInFront -Window $w.Window
 }
@@ -874,12 +969,14 @@ function Show-UdpRequest {
 # Brings UDP's window in front when you need to see it (a guide, a question, a tool just closed):
 # restores it if it was minimized and puts it above other windows. Activate() alone is often
 # ignored by Windows while another program has the focus, and never restores a minimized window.
+# $Stay: it stays above the others.
 function Show-UdpWindowInFront {
-    param($Window)
+    param($Window, [switch]$Stay)
     if (-not $Window) { return }
     if ($Window.WindowState -eq 'Minimized') { $Window.WindowState = 'Normal' }
-    $Window.Topmost = $true
     $Window.Topmost = $false
+    $Window.Topmost = $true
+    $Window.Topmost = [bool]$Stay
     [void]$Window.Activate()
 }
 
@@ -923,11 +1020,15 @@ function Show-UdpFinishPage {
     }
     (Get-UdpPageControl 'finish' 'LogPathText').Text = $ctx.LogFile
     if ($sync.ReportScheduled) { (Get-UdpPageControl 'finish' 'ReportNote').Visibility = 'Visible' }
+    if ($sync.RestoreLost) {
+        (Get-UdpPageControl 'finish' 'RestoreLostText').Text = 'Windows has already deleted the restore point of this run, probably because its room was full. This PC cannot be put back in one step any more. Single parts can still be undone: open UDP again later and click "Restore this PC".'
+        (Get-UdpPageControl 'finish' 'RestoreLostBox').Visibility = 'Visible'
+    }
     if ($sync.Uninstalled -gt 0) {
-        $what = "$($sync.Uninstalled) apps were uninstalled. UDP noted them: if you miss one"
-        if ($sync.Uninstalled -eq 1) { $what = '1 app was uninstalled. UDP noted it: if you miss it' }
-        (Get-UdpPageControl 'finish' 'UninstalledText').Text = "$what later, start UDP again and click ""Put apps back"" on the first page."
-        (Get-UdpPageControl 'finish' 'UninstalledBox').Visibility = 'Visible'
+        $line = Get-UdpPageControl 'finish' 'UninstalledText'
+        $line.Text = "$($sync.Uninstalled) apps were uninstalled. UDP noted them, so you can put them back."
+        if ($sync.Uninstalled -eq 1) { $line.Text = '1 app was uninstalled. UDP noted it, so you can put it back.' }
+        $line.Visibility = 'Visible'
     }
 
     $w.Controls.RunProgress.Visibility = 'Collapsed'
@@ -959,6 +1060,7 @@ function Update-UdpFromSync {
 
     if ($w.InternetWatch -and $w.InternetWatch.Shared.Online -and -not $w.Running) { Complete-UdpInternetWatch }
     if ($w.AppWatch -and $w.AppWatch.Shared.Done) { Complete-UdpAppWatch }
+    Update-UdpGuide
 
     if (-not $w.Running) { return }
 
@@ -1011,7 +1113,7 @@ function Initialize-UdpWizard {
     $window = Import-UdpXaml -Path (Join-Path $root 'ui\MainWindow.xaml')
 
     $controls = @{}
-    foreach ($name in 'NavList', 'VersionText', 'PageHost', 'Overlay', 'OverlayTitle', 'OverlayBody', 'OverlayScroll', 'OverlayButtons',
+    foreach ($name in 'NavList', 'VersionText', 'PageHost', 'Overlay', 'OverlayTitle', 'OverlayBody', 'OverlayScroll', 'OverlayButtons', 'OverlayHint',
         'LogExpander', 'LogBox', 'FooterStatus', 'RunProgress', 'CancelButton', 'BackButton', 'NextButton') {
         $controls[$name] = $window.FindName($name)
     }
@@ -1062,6 +1164,7 @@ function Initialize-UdpWizard {
         WantedTicks    = @{}
         InternetWatch  = $null
         AppWatch       = $null
+        GuideId        = $null
     }
 
     Initialize-UdpWelcomePage
@@ -1078,10 +1181,10 @@ function Initialize-UdpWizard {
     $controls.BackButton.Add_Click({ Invoke-UdpBack })
     $controls.CancelButton.Add_Click({ $script:Wizard.Window.Close() })
     (Get-UdpPageControl 'run' 'ActivityButton').Add_Click({ $script:Wizard.Context.Sync.ActivityClicked = [string]$this.Tag })
+    (Get-UdpPageControl 'run' 'GuideButton').Add_Click({ Show-UdpGuideAgain })
 
-    (Get-UdpPageControl 'finish' 'OpenLogButton').Add_Click({
-            Start-Process -FilePath explorer.exe -ArgumentList "/select,`"$($script:Wizard.Context.LogFile)`""
-        })
+    (Get-UdpPageControl 'finish' 'OpenLogButton').Add_Click({ Open-UdpLogFolder })
+    $window.FindName('LogsButton').Add_Click({ Open-UdpLogFolder })
     (Get-UdpPageControl 'finish' 'RebootLaterButton').Add_Click({ $script:Wizard.Window.Close() })
     (Get-UdpPageControl 'finish' 'RebootNowButton').Add_Click({
             $answer = [System.Windows.MessageBox]::Show('Restart Windows now? Save your work in other programs first.', 'UDP', 'YesNo', 'Question')
@@ -1145,6 +1248,7 @@ function Show-UdpWizard {
 
     [void]$window.ShowDialog()
     $timer.Stop()
+    Close-UdpGuideWindow
     Stop-UdpInternetWatch
     Stop-UdpBackground -Job $script:Wizard.AppWatch
 

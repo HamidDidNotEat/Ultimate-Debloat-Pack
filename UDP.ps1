@@ -150,6 +150,8 @@ $context = @{
     Instance = $UdpInstance
     # The run as it is remembered in state.json, while one is in progress (src\Core\RunRecord.ps1).
     RunRecord = $null
+    # The name of the restore point this UDP created (src\Core\RestorePoint.ps1).
+    RestorePoint = $null
     # For the list of installed and uninstalled apps (src\Core\Apps.ps1): one thread at a time works
     # with it, and tools that UDP installs for one run only do not belong on it.
     AppLock  = New-Object object

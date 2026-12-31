@@ -1,0 +1,21 @@
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="UDP instructions"
+        Width="400" MinWidth="300" MinHeight="200" SizeToContent="Height"
+        WindowStartupLocation="Manual" Topmost="True" ShowActivated="False"
+        Background="{StaticResource BackgroundBrush}"
+        FontFamily="Segoe UI">
+    <DockPanel Margin="16,14,10,14" LastChildFill="True">
+        <TextBlock x:Name="TitleText" DockPanel.Dock="Top" Style="{StaticResource PageTitle}" FontSize="18" TextWrapping="Wrap" Margin="0,0,6,8"/>
+
+        <DockPanel DockPanel.Dock="Bottom" Margin="0,12,6,0" LastChildFill="True">
+            <StackPanel x:Name="ButtonPanel" DockPanel.Dock="Right" Orientation="Horizontal"/>
+            <CheckBox x:Name="FrontCheck" IsChecked="True" Content="Keep in front" VerticalAlignment="Center" Margin="0"
+                      ToolTip="Untick this if the instructions are in the way: other windows can then cover them. You can also move or minimize this window."/>
+        </DockPanel>
+
+        <ScrollViewer x:Name="Scroll" VerticalScrollBarVisibility="Auto">
+            <StackPanel x:Name="BodyPanel" Margin="0,0,10,0"/>
+        </ScrollViewer>
+    </DockPanel>
+</Window>

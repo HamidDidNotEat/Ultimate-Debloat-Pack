@@ -31,11 +31,19 @@
         <TextBlock Style="{StaticResource Muted}" Margin="22,0,0,6"
                    Text="UDP shows a short guide, opens ShutUp10++ and continues automatically when you close it."/>
         <RadioButton x:Name="ModeSilent" GroupName="OOSUMode" Content="Apply my exported settings silently"/>
-        <TextBlock x:Name="SilentNote" Style="{StaticResource Muted}" Margin="22,0,0,6"/>
+        <TextBlock Style="{StaticResource Muted}" Margin="22,0,0,6"
+                   Text="For people who already have a settings file from ShutUp10++, for example from another PC."/>
 
-        <Border Style="{StaticResource InfoBox}">
-            <TextBlock Style="{StaticResource Body}" Margin="0"
-                       Text="UDP does not ship a settings file, because O&amp;O does not publish the file format. To use silent mode: run ShutUp10++ once in GUI mode, set it up the way you like, use 'File > Export settings', and save the file as config\ooshutup10.cfg in the UDP folder. UDP then runs: OOSU10.exe ooshutup10.cfg /quiet"/>
+        <Border x:Name="FileBox" Style="{StaticResource InfoBox}" Margin="22,0,0,10" Visibility="Collapsed">
+            <StackPanel>
+                <TextBlock x:Name="FileText" Style="{StaticResource Body}"/>
+                <StackPanel Orientation="Horizontal" Margin="0,2,0,6">
+                    <Button x:Name="ChooseFileButton" Content="Choose file..." Style="{StaticResource PrimaryButton}" Margin="0"/>
+                    <Button x:Name="ForgetFileButton" Content="Remove this file" Style="{StaticResource SecondaryButton}" Visibility="Collapsed"/>
+                </StackPanel>
+                <TextBlock Style="{StaticResource Muted}" Margin="0"
+                           Text="No file yet? Open ShutUp10++ (the option above), set it up the way you like, and use 'File > Export settings'. UDP keeps a copy of the file you choose, so it is still there next time."/>
+            </StackPanel>
         </Border>
 
         <TextBlock Style="{StaticResource Muted}" Margin="0,8,0,0"

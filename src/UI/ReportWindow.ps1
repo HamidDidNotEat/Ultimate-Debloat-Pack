@@ -9,7 +9,7 @@ function New-UdpReportWindow {
 
     $window = Import-UdpXaml -Path (Join-Path $Context.Root 'ui\Report.xaml')
     $controls = @{}
-    foreach ($name in 'Logo', 'Subtitle', 'WaitPanel', 'WaitText', 'TableCard', 'Table', 'Notes', 'MeasureAgainButton', 'OpenFolderButton', 'CloseButton') {
+    foreach ($name in 'Logo', 'Subtitle', 'WaitPanel', 'WaitText', 'RestoreBox', 'TableCard', 'Table', 'Notes', 'MeasureAgainButton', 'OpenFolderButton', 'CloseButton') {
         $controls[$name] = $window.FindName($name)
     }
 
@@ -44,7 +44,8 @@ function New-UdpReportWindow {
 function Start-UdpReportSampler {
     $r = $script:UdpReport
     Stop-UdpReportSampler
-    $shared = [hashtable]::Synchronized(@{ Count = 0; Cpu = $null; Ram = $null; UptimeMinutes = 0; Stop = $false; Error = $null })
+    # OwnPoints: how many restore points of UDP there are, -1 while that is not known.
+    $shared = [hashtable]::Synchronized(@{ Count = 0; Cpu = $null; Ram = $null; UptimeMinutes = 0; Stop = $false; Error = $null; OwnPoints = -1 })
     $runspace = [System.Management.Automation.Runspaces.RunspaceFactory]::CreateRunspace()
     $runspace.Open()
     $shell = [System.Management.Automation.PowerShell]::Create()
@@ -52,6 +53,8 @@ function Start-UdpReportSampler {
     [void]$shell.AddScript({
             param($Root, $Shared)
             . (Join-Path $Root 'src\Core\Report.ps1')
+            . (Join-Path $Root 'src\Core\RestorePoint.ps1')
+            try { $Shared.OwnPoints = @(Get-UdpRestorePoints | Where-Object { $_.Own }).Count } catch { }
             $boot = (Get-CimInstance -ClassName Win32_OperatingSystem).LastBootUpTime
             $cpuState = @{}
             while (-not $Shared.Stop) {
@@ -149,6 +152,10 @@ function Update-UdpReportWait {
     if ($r.Mode -eq 'wait' -and $waited -ge 10) { Complete-UdpReportMeasure; return }
     if (-not $r.Sampler) { return }
     $shared = $r.Sampler.Shared
+    if ($shared.OwnPoints -eq 0 -and $r.Controls.RestoreBox.Visibility -ne 'Visible' -and (Test-UdpRestorePointMade -LastRun $r.LastRun)) {
+        $r.Controls.RestoreBox.Visibility = 'Visible'
+        Write-UdpLog 'Windows has deleted UDP''s restore point.' -Level Warning
+    }
     if ($shared.Count -eq $r.SeenCount) { return }
     $r.SeenCount = $shared.Count
 

@@ -42,7 +42,9 @@ Open **PowerShell** as a normal user and run:
 irm https://hamiddidnoteat.github.io/udp | iex
 ```
 
-UDP asks for administrator rights itself. The short command loads [`Get.ps1`](Get.ps1) from this repository, which:
+UDP asks for administrator rights itself. **Keep this command:** opening UDP again is also how you put apps back, restore the PC or find the logs.
+
+The short command loads [`Get.ps1`](Get.ps1) from this repository, which:
 - downloads the [latest release](https://github.com/HamidDidNotEat/Ultimate-Debloat-Pack/releases/latest)
 - checks it against the `SHA256SUMS` file published with it
 - starts UDP from a new temporary folder, and deletes that folder when UDP closes
@@ -83,10 +85,11 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\UDP.ps1 -RevertBrowser
 - **Official sources only.** Nothing third-party is bundled. Every tool is downloaded at run time from the address in [`config/tools.json`](config/tools.json).
 - **Verified before it runs.** Digital signatures are checked against the expected publisher, and published SHA256 checksums are compared. A file that fails its check is deleted, downloaded once more, and never run if it fails again.
 - **Safety net first.** A System Restore point is created before any change. A failed step never crashes the run: UDP asks whether to try again, continue or stop.
+- **Restore this PC** (from v0.1.20). One button on the first page puts Windows back to how it was before UDP. UDP also makes sure that Windows keeps enough room for the restore point, and tells you if Windows has deleted it. [More](docs/undo.md)
 - **Dry run.** See exactly what would happen, without changing anything.
 - **Made for real connections.** Downloads that break off continue where they stopped, a silent server is not waited for forever, and you see the progress and can skip.
 - **Picks up where it stopped.** If Windows restarts in the middle of a run, UDP opens again after you sign in and offers to do the rest.
-- **One window at a time.** Silent tools run hidden with their output in UDP's log panel. Interactive tools get a short guide first, and UDP continues by itself when you close them.
+- **One window at a time.** Silent tools run hidden with their output in UDP's log panel. Interactive tools come with step-by-step instructions that stay on screen next to the tool, and UDP continues by itself when you close it.
 - **Ready when you are.** While you work in one tool, the next ones are downloaded and checked in the background, then checked again right before they run.
 - **One restart.** The tools' own restart prompts are suppressed; you restart once at the end.
 - **One language.** UDP and every tool it opens are in English, whatever the language of Windows, so the guides match what you see.
@@ -138,17 +141,18 @@ More in [docs/order-of-operations.md](docs/order-of-operations.md).
 | Autoruns | `download.sysinternals.com` (winget fallback) | Signed by **Microsoft Corporation** |
 | Apps you put back | Microsoft Store and winget; Microsoft's own setup for Office | The Store's own check, winget's hash, or signed by **Microsoft Corporation** |
 
-- **Logs:** `%ProgramData%\UDP\logs\UDP_<date>_<time>.log`. They also say how long UDP took to show its window, how long each tool took to open and stayed open, and how long each silent tool ran. Win11Debloat's own transcript goes to `%ProgramData%\UDP\logs\Win11Debloat`.
+- **Logs:** `%ProgramData%\UDP\logs\UDP_<date>_<time>.log`. The folder is hidden in Windows, so UDP has a button for it: *Open the logs folder*, at the bottom left. The logs also say how long UDP took to show its window, how long each tool took to open and stayed open, and how long each silent tool ran. Win11Debloat's own transcript goes to `%ProgramData%\UDP\logs\Win11Debloat`.
 - **Temporary files:** downloads go to `%TEMP%\UDP\work`, which is deleted at the end.
 - **Safe to run again** after a Windows feature update. Steps skip what is already done.
 - **`%ProgramData%\UDP\state.json`:** remembers what UDP can undo (the browser policies it set) and how far your last run got. Please do not delete it.
 - **`%ProgramData%\UDP\apps`:** the list of installed and uninstalled apps, for *Put apps back*. It stays on your PC.
+- **`%ProgramData%\UDP\ooshutup10.cfg`:** your settings file for ShutUp10++, if you chose one.
 
 ## How to undo
 
 | What | How |
 |------|-----|
-| Everything at once | **System Restore**: Start > "Create a restore point" > System Restore, then pick "UDP (Ultimate Debloat Pack) ..." |
+| Everything at once | Welcome page > **"Restore this PC"** (from v0.1.20), or Windows' own System Restore: press Windows + R, type `rstrui`, and pick "UDP (Ultimate Debloat Pack) ..." |
 | Win11Debloat | Run Win11Debloat again and restore its registry backup; for removed apps, welcome page > "Put apps back" |
 | ShutUp10++ | ShutUp10++ > Actions > Undo all changes |
 | Bulk Crap Uninstaller | Welcome page > "Put apps back", or use the restore point |
@@ -292,7 +296,7 @@ Planned for the next `v0.1.x` releases:
 - [x] Timings in the log, so a slow step can be pinned down (v0.1.17)
 - [x] UDP shows itself at once, at the start and after the restart, and comes back in front when it needs you (v0.1.18)
 - [x] The next tools are prepared in the background while you work in the current one (v0.1.19)
-- [ ] Put apps back, downloads that survive a bad connection, and continuing a run after a restart (v0.1.20, written, being tested)
+- [ ] Put apps back, restoring the PC from UDP, instructions that stay on screen, downloads that survive a bad connection, and continuing a run after a restart (v0.1.20, written, being tested)
 
 See the [CHANGELOG](CHANGELOG.md) for what each release changed.
 

@@ -23,6 +23,7 @@ UDP looks at the installed apps when it opens, before a run, after every step an
 | Store apps | Microsoft Store, through winget | Microsoft Store |
 | Programs that winget has | winget | winget's hash |
 | Microsoft 365 and other Office programs | Microsoft's own setup, from `officecdn.microsoft.com` | Signed by **Microsoft Corporation** |
+| A few Store apps that winget may not install, such as Solitaire | UDP opens their page in the Microsoft Store | Microsoft Store |
 | Everything else | UDP cannot install it. It opens the maker's website if the program left one, or Steam for a Steam game | |
 
 The sources and IDs are in [`config/apps.json`](../config/apps.json).
@@ -38,6 +39,9 @@ The sources and IDs are in [`config/apps.json`](../config/apps.json).
 
 ## Good to know
 
+- **UDP looks itself whether an app is back.** If winget reports success but Windows does not list the app, UDP says so and keeps it on the list.
+- **Back, but switched off?** Tools such as ShutUp10++ can switch an app off with a Windows setting, for example OneDrive or the widgets. UDP then tells you, because installing the app again does not change that setting.
+- **The widgets** on the taskbar are three packages. UDP shows them as one line and brings all three back.
 - An app comes back like new. Its settings, and files that were only kept inside it, are not restored.
 - UDP runs with administrator rights, and a few setups refuse that. UDP then says so and offers the app's own page.
 - Without winget, UDP opens the apps' pages in the Microsoft Store instead.
