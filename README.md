@@ -79,9 +79,9 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\UDP.ps1 -RevertBrowser
 ## Features
 
 > [!NOTE]
-> This page describes the newest code. The start command installs the [latest release](https://github.com/HamidDidNotEat/Ultimate-Debloat-Pack/releases/latest), so what the [changelog](CHANGELOG.md) lists under *Unreleased* is not in it yet.
+> **Two branches:** [`main`](https://github.com/HamidDidNotEat/Ultimate-Debloat-Pack/tree/main) is the [latest release](https://github.com/HamidDidNotEat/Ultimate-Debloat-Pack/releases/latest), the version the start command installs. [`pre-release`](https://github.com/HamidDidNotEat/Ultimate-Debloat-Pack/tree/pre-release) has the test versions of the next one, which may not be tested on a real PC yet.
 >
-> **The newest code (0.1.21-test4) is a test version. It has not been tested on a real PC yet, so please use the latest release.**
+> **You are looking at the test version 0.1.21-test4. It has not been tested on a real PC yet, so please use the latest release.**
 
 - **One app, one flow.** Every tool gets a page explaining what it does, what it changes, the risks and how to undo it. You choose; UDP runs everything in the right order.
 - **Official sources only.** Nothing third-party is bundled. Every tool is downloaded at run time from the address in [`config/tools.json`](config/tools.json).
