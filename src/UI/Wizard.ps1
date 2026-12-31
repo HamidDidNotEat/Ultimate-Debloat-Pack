@@ -246,6 +246,11 @@ function Complete-UdpAppWatch {
     Update-UdpPutBackCard -Items @($job.Shared.Result)
     Update-UdpRestoreCard
     Update-UdpWelcomeStatus
+    $review = [string]$script:Wizard.Context.Sync.UpdateReview
+    if ($review) {
+        (Get-UdpPageControl 'welcome' 'UpdateText').Text = $review
+        (Get-UdpPageControl 'welcome' 'UpdateBox').Visibility = 'Visible'
+    }
     Stop-UdpBackground -Job $job
 }
 
@@ -1052,6 +1057,8 @@ function Show-UdpFinishPage {
         $line = Get-UdpPageControl 'finish' 'UninstalledText'
         $line.Text = "$($sync.Uninstalled) apps were uninstalled. UDP noted them, so you can put them back."
         if ($sync.Uninstalled -eq 1) { $line.Text = '1 app was uninstalled. UDP noted it, so you can put it back.' }
+        $names = @($sync.UninstalledNames | Where-Object { $_ })
+        if ($names.Count -gt 0) { $line.Text += " $((@($names | Select-Object -First 25)) -join ', ')$(if ($names.Count -gt 25) { ' and more' })." }
         $line.Visibility = 'Visible'
     }
 

@@ -343,6 +343,11 @@ function Invoke-UdpAppWatch {
         catch { Write-UdpLog "Windows does not list its restore points: $($_.Exception.Message)" -Level Detail }
     }
     Update-UdpAppList -Context $Context -By $By | Out-Null
+    if ($Context.Sync) {
+        try { $Context.Sync.UpdateReview = Get-UdpUpdateReview -LastRun (Get-UdpState).LastRun }
+        catch { Write-UdpLog "UDP could not compare the PC with the last report: $($_.Exception.Message)" -Level Detail }
+        if ($Context.Sync.UpdateReview) { Write-UdpLog $Context.Sync.UpdateReview -Level Info }
+    }
     # After the look, because winget can take a while the first time it runs on a PC.
     $ids = Get-UdpWingetIds -Version ([string]$Context.System.WingetVersion)
     if ($ids) { Set-UdpAppWingetIds -Context $Context -Ids $ids }

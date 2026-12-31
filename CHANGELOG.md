@@ -4,6 +4,12 @@ All notable changes to Ultimate Debloat Pack are listed here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **The before/after report shows how much space restore points take**, because they can be the reason for less free space after a run.
+- **After Windows updates,** UDP's first page lists the updates since your last report, says whether the number of apps, programs and startup entries is different, and which update possibly changed it.
+- The last page names the apps that were uninstalled, not only how many.
+
 ## [0.1.20] - 2026-12-28
 
 The biggest update so far. You can go back: *Restore this PC* undoes everything, *Put apps back* returns single apps. The instructions stay on screen while you work, every step says what it is doing, and many of the failures that seemed random are fixed.

@@ -496,6 +496,37 @@ try {
         Assert-Udp ($seen.Runs.Count -eq 0) 'A dry run does not restart the PC either'
     }
 
+    Test-UdpGroup 'Runs' 'The report, and Windows updates after it' {
+        $before = @{ Processes = 5; FreeDiskGB = 159.6; RestorePointsGB = 0.5 }
+        $rows = @(Get-UdpReportRows -Before $before -After @{ Processes = 5; FreeDiskGB = 157.1; RestorePointsGB = 2.9 })
+        Assert-Udp ($rows.Count -eq 3 -and $rows[2].Change -like '+2.4 GB*' -and $null -eq $rows[2].Better) 'The report shows what restore points take, neither good nor bad'
+        Assert-Udp (@(Get-UdpReportRows -Before @{ Processes = 5 } -After $before).Count -eq 1) 'What an older UDP did not measure is left out'
+
+        & {
+            function Update-UdpAppList { [pscustomobject]@{ name = 'Player' } }
+            $context = New-UdpTestContext
+            $context.Sync = $null
+            $alone = Save-UdpUninstalledApps -Context $context -By 'the restart'
+            $context.Sync = New-UdpSync
+            [void](Save-UdpUninstalledApps -Context $context -By 'Win11Debloat')
+            Assert-Udp ($alone -eq 1 -and ($context.Sync.UninstalledNames -join ',') -eq 'Player') 'Uninstalled apps are counted and named, also without a run'
+        }
+
+        $seen = @{ Updates = @(); Store = 41 }
+        function Get-UdpInstalledUpdates { param($Since) $seen.Updates }
+        function Get-UdpStartupEntryCount { 8 }
+        function Get-UdpDesktopProgramCount { 218 }
+        function Get-UdpStoreAppCount { $seen.Store }
+        $last = [pscustomobject]@{ after = [pscustomobject]@{ Taken = '2026-12-28T01:57:15'; StartupEntries = 8; DesktopPrograms = 218; StoreApps = 41 } }
+        $none = Get-UdpUpdateReview -LastRun $last
+        $seen.Updates = @([pscustomobject]@{ Title = '2027-01 Security Update (KB1)'; Date = [datetime]'2027-01-13T10:00' })
+        $same = Get-UdpUpdateReview -LastRun $last
+        $seen.Store = 43
+        $changed = Get-UdpUpdateReview -LastRun $last
+        Assert-Udp ($none -eq '' -and (Get-UdpUpdateReview -LastRun $null) -eq '' -and $same -like '*(KB1)*is the same as then.') 'Updates since the last report are listed'
+        Assert-Udp ($changed -like '*Store apps installed: 41 -> 43*This update possibly changed that.*') 'and what is different since then'
+    }
+
     Test-UdpGroup 'Runs' 'What a step is doing' {
         $context = New-UdpTestContext
         $state = { $context.Sync.StepStates['browser'] }

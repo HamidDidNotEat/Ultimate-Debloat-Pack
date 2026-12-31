@@ -18,7 +18,22 @@ $script:UdpReportMetrics = @(
     @{ Key = 'DesktopPrograms'; Label = 'Desktop programs installed'; LowerIsBetter = $true; Decimals = 0; Unit = '' }
     @{ Key = 'StoreApps'; Label = 'Store apps installed'; LowerIsBetter = $true; Decimals = 0; Unit = '' }
     @{ Key = 'FreeDiskGB'; Label = 'Free space on the system drive'; LowerIsBetter = $false; Decimals = 1; Unit = ' GB' }
+    # Explains why there can be less free space after a run. No better or worse: it is your way back.
+    @{ Key = 'RestorePointsGB'; Label = 'Of that drive, used by restore points'; LowerIsBetter = $null; Decimals = 1; Unit = ' GB' }
 )
+
+# The space all restore points take on the system drive. Nothing when Windows does not say.
+function Get-UdpRestorePointsGB {
+    try {
+        $volume = Get-CimInstance -ClassName Win32_Volume -Filter "DriveLetter = '$env:SystemDrive'" -ErrorAction Stop
+        $bytes = [double]0
+        foreach ($storage in @(Get-CimInstance -ClassName Win32_ShadowStorage -ErrorAction Stop)) {
+            if ($storage.DiffVolume.DeviceID -eq $volume.DeviceID) { $bytes += [double]$storage.AllocatedSpace }
+        }
+        return [math]::Round($bytes / 1GB, 2)
+    }
+    catch { return $null }
+}
 
 function Get-UdpStartupEntryCount {
     $count = 0
@@ -119,6 +134,7 @@ function Get-UdpSnapshot {
         DesktopPrograms = Get-UdpDesktopProgramCount
         StoreApps       = Get-UdpStoreAppCount
         FreeDiskGB      = [math]::Round([double]$drive.FreeSpace / 1GB, 2)
+        RestorePointsGB = Get-UdpRestorePointsGB
     }
 }
 
@@ -157,10 +173,12 @@ function Get-UdpReportRows {
     param($Before, $After)
     $rows = @()
     foreach ($metric in $script:UdpReportMetrics) {
+        # Not measured, for example by an older version of UDP.
+        if ($null -eq $Before.($metric.Key) -or $null -eq $After.($metric.Key)) { continue }
         $b = [double]$Before.($metric.Key)
         $a = [double]$After.($metric.Key)
         $better = $null
-        if ([math]::Round($a - $b, $metric.Decimals) -ne 0) { $better = (($a -lt $b) -eq $metric.LowerIsBetter) }
+        if ([math]::Round($a - $b, $metric.Decimals) -ne 0 -and $null -ne $metric.LowerIsBetter) { $better = (($a -lt $b) -eq $metric.LowerIsBetter) }
         $rows += [pscustomobject]@{
             Label  = $metric.Label
             Before = Format-UdpReportValue -Value $b -Decimals $metric.Decimals -Unit $metric.Unit

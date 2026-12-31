@@ -57,6 +57,10 @@ function New-UdpSync {
             RestoreOutcome  = $null
             # Also from that look: Windows is installing updates, or one waits for a restart.
             WindowsUpdate   = ''
+            # What Windows' updates since the last run have changed, as text (Updates.ps1).
+            UpdateReview    = ''
+            # The names behind Uninstalled.
+            UninstalledNames = @()
         })
 }
 
@@ -203,7 +207,12 @@ function Invoke-UdpStepFunction {
 function Save-UdpUninstalledApps {
     param([Parameter(Mandatory)][hashtable]$Context, [string]$By)
     if ($Context.DryRun) { return 0 }
-    try { return @(Update-UdpAppList -Context $Context -By $By).Count }
+    try {
+        $gone = @(Update-UdpAppList -Context $Context -By $By)
+        # The report after the restart notes apps too, without a run.
+        if ($By -and $Context.Sync) { $Context.Sync.UninstalledNames = @($Context.Sync.UninstalledNames) + @($gone | ForEach-Object { $_.name }) }
+        return $gone.Count
+    }
     catch {
         Write-UdpLog "Could not note what was uninstalled: $($_.Exception.Message)" -Level Warning
         return 0
@@ -300,6 +309,7 @@ function Invoke-UdpRun {
     # What is installed right before the first change.
     [void](Save-UdpUninstalledApps -Context $Context)
     $sync.Uninstalled = 0
+    $sync.UninstalledNames = @()
     $uninstaller = ''
 
     # Prepare the downloadable tools of later steps in the background. Started after the "before"

@@ -187,7 +187,7 @@ Assert-Udp ((Get-UdpSnapshot -RamGB 3.456).RamUsedGB -eq 3.46) 'Snapshot keeps a
 $snapshot = Get-UdpSnapshot -RamSamples 2
 Assert-Udp ($snapshot.Processes -gt 0 -and $snapshot.RamUsedGB -gt 0 -and $snapshot.DesktopPrograms -gt 0) "Snapshot measures this PC ($($snapshot.Processes) processes, $($snapshot.RamUsedGB) GB, $($snapshot.StartupEntries) startup entries, $($snapshot.StoreApps) Store apps)"
 $rows = @(Get-UdpReportRows -Before $snapshot -After $snapshot)
-Assert-Udp ($rows.Count -eq 7 -and @($rows | Where-Object { $_.Change -ne 'no change' }).Count -eq 0) 'Report rows compare every metric'
+Assert-Udp ($rows.Count -in 7, 8 -and @($rows | Where-Object { $_.Change -ne 'no change' }).Count -eq 0) 'Report rows compare every metric'
 $edgeShortcuts = @(Get-UdpEdgeShortcuts)
 Assert-Udp (@($edgeShortcuts | Where-Object { $_ -notlike '*.lnk' }).Count -eq 0) "Get-UdpEdgeShortcuts only returns shortcuts ($($edgeShortcuts.Count) found)"
 Assert-Udp ((Test-UdpEdgeRedirectLeftover) -is [bool]) "Test-UdpEdgeRedirectLeftover returns true or false ($(Test-UdpEdgeRedirectLeftover))"
