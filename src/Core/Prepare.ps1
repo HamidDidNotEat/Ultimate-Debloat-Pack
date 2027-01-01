@@ -1,7 +1,7 @@
 # Preparing tools ahead of time. While a step runs (for example while you work in ShutUp10++), a
 # background thread downloads, checks and unpacks the tools of later steps, so each one is ready
 # when its step starts. Only work that changes nothing on the PC is done ahead: direct downloads of
-# portable tools into UDP's temporary folder, never a winget install.
+# portable tools into UDP's work folder, never a winget install.
 # A step uses a prepared copy only if the files of its program folder are exactly as they were
 # when they were checked (Test-UdpFolderManifest). In every other case (preparing failed or has not
 # started yet, or a file changed) the step gets a fresh copy itself and checks that one.
@@ -49,7 +49,7 @@ function Start-UdpPreparation {
     $items = @(Get-UdpPreparationItems -Context $Context -Selection $Selection -Plan $Plan)
     if ($items.Count -eq 0) { return }
 
-    $state = [hashtable]::Synchronized(@{ Lock = (New-Object object); Stop = $false; Items = [hashtable]::Synchronized(@{}); Runner = $null })
+    $state = [hashtable]::Synchronized(@{ Lock = (New-Object object); Stop = $false; Items = [hashtable]::Synchronized(@{}); Job = $null })
     foreach ($item in $items) {
         $state.Items[$item.Id] = [hashtable]::Synchronized(@{ Name = $item.Name; Status = 'Pending'; Path = $null; Folder = $null; Manifest = $null; Error = $null; Activity = $null; Cancel = $false })
     }
@@ -58,59 +58,46 @@ function Start-UdpPreparation {
 
     # The background thread writes to the same log, its lines marked "[background]". Its copy of the
     # context has no Preparation, so the functions it calls never wait for themselves.
-    $copy = @{}
-    foreach ($key in @($Context.Keys)) { $copy[$key] = $Context[$key] }
+    $copy = $Context.Clone()
     $copy.Preparation = $null
     $copy.PreparationState = $state
     $copy.LogPrefix = '[background] '
+    $state.Job = Start-UdpBackground -Context $copy -Function 'Invoke-UdpPreparation' -Parameters @{ Ids = [string[]]@($items | ForEach-Object { $_.Id }) }
+}
 
-    $sessionState = [System.Management.Automation.Runspaces.InitialSessionState]::CreateDefault()
-    try { $sessionState.ExecutionPolicy = [Microsoft.PowerShell.ExecutionPolicy]::Bypass } catch { }
-    $runspace = [System.Management.Automation.Runspaces.RunspaceFactory]::CreateRunspace($sessionState)
-    $runspace.Open()
-
-    $script = {
-        param($Context, $State, $Ids)
-        $ProgressPreference = 'SilentlyContinue'
-        foreach ($folder in 'src\Core', 'src\Steps') {
-            foreach ($file in (Get-ChildItem -Path (Join-Path $Context.Root $folder) -Filter '*.ps1' | Sort-Object Name)) { . $file.FullName }
+# The background thread: one tool after another.
+function Invoke-UdpPreparation {
+    param([Parameter(Mandatory)][hashtable]$Context, [string[]]$Ids)
+    $state = $Context.PreparationState
+    foreach ($id in $Ids) {
+        $entry = $state.Items[$id]
+        $take = $false
+        [System.Threading.Monitor]::Enter($state.Lock)
+        try {
+            if (-not $state.Stop -and $entry.Status -eq 'Pending') { $entry.Status = 'Running'; $take = $true }
         }
-        Set-UdpLogContext -Context $Context
-        foreach ($id in $Ids) {
-            $entry = $State.Items[$id]
-            $take = $false
-            [System.Threading.Monitor]::Enter($State.Lock)
-            try {
-                if (-not $State.Stop -and $entry.Status -eq 'Pending') { $entry.Status = 'Running'; $take = $true }
-            }
-            finally { [System.Threading.Monitor]::Exit($State.Lock) }
-            if (-not $take) { continue }
-            # Its progress goes to this entry, for the step that may be waiting for it (Activity.ps1).
-            $Context.PreparingEntry = $entry
+        finally { [System.Threading.Monitor]::Exit($state.Lock) }
+        if (-not $take) { continue }
+        # Its progress goes to this entry, for the step that may be waiting for it (Activity.ps1).
+        $Context.PreparingEntry = $entry
 
-            $watch = [System.Diagnostics.Stopwatch]::StartNew()
-            try {
-                $exe = Invoke-UdpPreparationItem -Context $Context -Id $id
-                if (-not $exe -or -not (Test-Path -LiteralPath $exe)) { throw 'the program file was not found after preparing it.' }
-                $folder = Split-Path -Parent $exe
-                $entry.Manifest = Get-UdpFolderManifest -Folder $folder
-                $entry.Folder = $folder
-                $entry.Path = $exe
-                $entry.Status = 'Ready'
-                Write-UdpLog "$($entry.Name) is ready (downloaded and checked in $(Format-UdpDuration $watch.Elapsed))." -Level Detail
-            }
-            catch {
-                $entry.Error = $_.Exception.Message
-                $entry.Status = 'Failed'
-                Write-UdpLog "Could not prepare $($entry.Name) ahead: $($_.Exception.Message)" -Level Detail
-            }
+        $watch = [System.Diagnostics.Stopwatch]::StartNew()
+        try {
+            $exe = Invoke-UdpPreparationItem -Context $Context -Id $id
+            if (-not $exe -or -not (Test-Path -LiteralPath $exe)) { throw 'the program file was not found after preparing it.' }
+            $folder = Split-Path -Parent $exe
+            $entry.Manifest = Get-UdpFolderManifest -Folder $folder
+            $entry.Folder = $folder
+            $entry.Path = $exe
+            $entry.Status = 'Ready'
+            Write-UdpLog "$($entry.Name) is ready (downloaded and checked in $(Format-UdpDuration $watch.Elapsed))." -Level Detail
+        }
+        catch {
+            $entry.Error = $_.Exception.Message
+            $entry.Status = 'Failed'
+            Write-UdpLog "Could not prepare $($entry.Name) ahead: $($_.Exception.Message)" -Level Detail
         }
     }
-
-    $shell = [System.Management.Automation.PowerShell]::Create()
-    $shell.Runspace = $runspace
-    [void]$shell.AddScript($script.ToString()).AddArgument($copy).AddArgument($state).AddArgument([string[]]@($items | ForEach-Object { $_.Id }))
-    $state.Runner = @{ Shell = $shell; Runspace = $runspace; Handle = $shell.BeginInvoke() }
 }
 
 # Called by a step before it downloads its tool. Returns the path of the prepared program file, or
@@ -130,11 +117,11 @@ function Get-UdpPreparedTool {
 
     if ($entry.Status -eq 'Running') {
         Write-UdpLog "$($entry.Name) is still being prepared in the background; waiting for it." -Level Info
-        $runner = $state.Runner
+        $job = $state.Job
         Start-UdpActivity
         Set-UdpStepText "Getting $($entry.Name) ready"
         try {
-            while ($entry.Status -eq 'Running' -and $runner -and -not $runner.Handle.IsCompleted) {
+            while ($entry.Status -eq 'Running' -and $job -and -not $job.Handle.IsCompleted) {
                 Assert-UdpNotStopped
                 $progress = $entry.Activity
                 if ($progress) { Set-UdpActivity -Text $progress.Text -Percent $progress.Percent -Button "Skip $($entry.Name)" }
@@ -165,14 +152,9 @@ function Get-UdpPreparedTool {
 function Stop-UdpPreparation {
     param([Parameter(Mandatory)][hashtable]$Context)
     $state = $Context.Preparation
-    if (-not $state -or -not $state.Runner) { return }
+    if (-not $state -or -not $state.Job) { return }
     $state.Stop = $true
-    $runner = $state.Runner
-    $state.Runner = $null
-    if (-not $runner.Handle.IsCompleted) {
-        try { [void]$runner.Shell.BeginStop($null, $null) } catch { }
-        $deadline = (Get-Date).AddSeconds(15)
-        while (-not $runner.Handle.IsCompleted -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 200 }
-    }
-    try { $runner.Shell.Dispose(); $runner.Runspace.Dispose() } catch { }
+    $job = $state.Job
+    $state.Job = $null
+    if (-not (Stop-UdpBackground -Job $job -WaitSeconds 15)) { Write-UdpLog 'Preparing tools in the background is still being stopped.' -Level Detail }
 }

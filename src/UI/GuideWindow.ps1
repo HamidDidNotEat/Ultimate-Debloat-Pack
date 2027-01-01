@@ -25,10 +25,11 @@ function Get-UdpScreenArea {
     return [System.Windows.SystemParameters]::WorkArea
 }
 
-# About a quarter of the screen, but never too narrow to read or too wide for the tool next to it.
+# About a quarter of the screen, but never too narrow to read or too wide for the tool next to it, and never
+# wider than the screen.
 function Get-UdpGuideWidth {
     param([double]$ScreenWidth)
-    return [math]::Max(340, [math]::Min(480, [math]::Round($ScreenWidth * 0.27)))
+    return [math]::Min($ScreenWidth, [math]::Max(340, [math]::Min(480, [math]::Round($ScreenWidth * 0.27))))
 }
 
 # In the middle of the screen's height. The corner at the bottom is where Windows shows its own small
@@ -113,6 +114,7 @@ function Update-UdpGuideArea {
     try {
         if ($g.Window.WindowState -ne 'Normal' -or -not $g.Window.IsVisible) { $sync.GuideArea = $null; return }
         $pixels = [System.Windows.PresentationSource]::FromVisual($g.Window).CompositionTarget.TransformToDevice
+        $sync.GuideScale = $pixels.M11
         $corner = $pixels.Transform((New-Object System.Windows.Point($g.Window.Left, $g.Window.Top)))
         $opposite = $pixels.Transform((New-Object System.Windows.Point(($g.Window.Left + $g.Window.ActualWidth), ($g.Window.Top + $g.Window.ActualHeight))))
         $sync.GuideArea = New-Object System.Windows.Rect($corner, $opposite)

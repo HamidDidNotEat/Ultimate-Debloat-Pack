@@ -4,6 +4,57 @@ All notable changes to Ultimate Debloat Pack are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.1.21-test5] - 2027-01-01 - NOT TESTED
+
+> **This is a test version, not tested on a real PC yet.** It passes UDP's own tests, but nobody has done a real run with it. Please use the [latest release](https://github.com/HamidDidNotEat/Ultimate-Debloat-Pack/releases/latest): the start command installs that one.
+
+Three reviewers went through all of test4, line by line. This version fixes what they found, and what they found when they checked the fixes. Most of it was in v0.1.20 too.
+
+### Safer
+
+- **UDP and its tools no longer run from a folder that other programs can change.** They used to run as administrator from the temporary folder of your account, so any program in that account could have swapped a file between the check and the start. Now everything is copied into a new folder that only administrators can change, and checked again there.
+- **The same goes for everything UDP starts:** setups unpack into a protected folder instead of your temporary one, winget is started from the place only Windows can change, and an installed NVCleanstall or Bulk Crap Uninstaller only from a folder that other programs cannot change.
+- **Win11Debloat and Bulk Crap Uninstaller are pinned** to the release UDP was tested with, by a checksum that is part of UDP. Before, UDP took the latest release and the checksum from the same page.
+- **Win11Debloat could remove all its recommended apps without asking,** when UDP could not read its list of apps. Now it removes none then.
+- **A folder in `C:\ProgramData` that no administrator has made is not trusted.** UDP moves it aside. And whatever `state.json` says, UDP only reverts policies in the places where it sets them itself, and only uninstalls tools that it does install for one run.
+- **Signed in with an account that is not an administrator?** UDP then runs with the account whose password you gave, and would clean up that one. It now says so and lets you stop.
+- Only the program that was checked is unpacked from an archive, not the files next to it.
+- Releases are only published when all tests have passed, and carry proof of where they were built.
+
+### UDP only says what it has checked
+
+- **A tool that failed its safety check counts as failed,** with *Try again*. It was called skipped, and the last page said "All done".
+- **The last page** says "All done" only when everything has worked, and only promises a restore point when there is one.
+- **The report no longer takes credit for a restart.** RAM, processes and services are only called better when the PC was freshly started both times. What Windows does not say is left out instead of shown as zero, and UDP says so if Windows was not restarted at all.
+- **Restore this PC** says which restore point undoes what: the last run, or several. A run that is continued keeps the restore point from its beginning.
+- **The revert of the browser policies** leaves alone what somebody has changed since, names what Windows did not let go, and keeps to the dry run.
+- Win11Debloat, Put apps back, the extensions, ShutUp10++ with your own file and removing Edge: each result says what was really found afterwards. If WebView2 is missing after removing Edge, UDP says how to get it back.
+
+### Fixed
+
+- **One error in a window closed UDP,** in the middle of a run too. Now it is written to the log, said once, and UDP stays open.
+- **UDP could not start** when one entry in Windows' list of programs was damaged, and waited forever when Windows did not answer a question about the PC.
+- **"Stop" and "Close it right now" ended only one program** and left the installer behind it running. UDP then started the same installation again, or the browser's own setup. Now UDP ends what the program has started too, and the run can be continued later.
+- **Chrome or Firefox installed for your account only** was not found, so the step failed.
+- **Win11Debloat 2026.12.28:** when one of its changes failed, UDP called the whole step failed. Without winget, its own window opened without its warnings.
+- **Closing the report before it was ready** lost it, and so did a "No" to continuing a run. Now the first page has a button for it.
+- **A tool that UDP installed for one run only** stayed on the PC when it could not be removed at once. UDP now tries again next time, and the last page names it.
+- NVCleanstall: UDP went on while NVIDIA's setup was still working.
+- A start that an antivirus or a company's rule stops now says so. So do Smart App Control and Windows versions that UDP does not support.
+- Special letters in the output of tools, dates in some Windows languages, lines that were missing in the log, a program of yours that had the same name as a tool, small screens, and about forty smaller things.
+
+### Added
+
+- **Do it for real:** one button after a dry run.
+- *Next* on the first page says what is missing, instead of being grey.
+- The Edge page says what to do about passwords and PDF files first.
+- Old logs and reports are deleted after 90 days. The newest ones stay.
+- `tests/Test-Safety.ps1`, and tests in Turkish and Thai.
+
+### Removed
+
+- **The policy for the default apps.** Windows only follows it on PCs in a company domain. UDP opens the right page in Settings instead. The revert still removes the policy that an earlier version has set.
+
 ## [0.1.21-test4] - 2026-12-31 - NOT TESTED
 
 > **This is a test version, not tested on a real PC yet.** It passes UDP's own tests, but nobody has done a real run with it. Please use the [latest release](https://github.com/HamidDidNotEat/Ultimate-Debloat-Pack/releases/latest): the start command installs that one.

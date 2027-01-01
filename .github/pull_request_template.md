@@ -4,7 +4,7 @@
 
 ## How it was tested
 
-- [ ] `tests\Test-UDP.ps1 -Online` passes
+- [ ] `tests\Test-UDP.ps1 -Online`, `tests\Test-Failures.ps1` and `tests\Test-Safety.ps1` pass
 - [ ] Dry run in the wizard
 - [ ] Real run in a virtual machine (Windows build: ...)
 

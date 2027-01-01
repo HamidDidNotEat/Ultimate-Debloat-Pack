@@ -44,6 +44,12 @@ function Test-UdpActivityClicked {
     return ($ctx.Sync.ActivityClicked -eq $script:UdpActivityId)
 }
 
+# True when you are closing UDP and do not want to wait until the current step is finished.
+function Test-UdpStopNow {
+    $ctx = $script:UdpLogContext
+    return [bool]($ctx -and $ctx.Sync -and $ctx.Sync.StopNow)
+}
+
 # Called again and again while a step waits. Throws an OperationCanceledException, which makes the
 # step "skipped", when you clicked the skip button or are closing UDP. In the background thread:
 # when the step that waits for the tool was skipped, or the run is over.

@@ -1,4 +1,4 @@
-# Downloads from official sources over TLS 1.2, plus helpers for GitHub releases.
+# Downloads from official sources over TLS 1.2.
 # Invoke-WebRequest is not used for files: in Windows PowerShell 5.1 it takes a download that broke
 # off in the middle for a complete one, and waits forever for a server that has gone silent. Here a
 # file is complete only when every byte the server announced has arrived, a silent or broken
@@ -207,99 +207,8 @@ function Get-UdpFileLength {
     return [long](Get-Item -LiteralPath $Path).Length
 }
 
-# The tag of a repository's latest release, read from where github.com/<repo>/releases/latest leads.
-# GitHub's API would tell it too, but it only answers 60 requests an hour per internet address,
-# which everyone behind the same router, VPN or provider shares.
-function Get-UdpGitHubLatestTag {
-    param([Parameter(Mandatory)][string]$Repo)
-
-    Initialize-UdpNetwork
-    Write-UdpLog "Looking up the latest release of $Repo" -Level Detail
-    $lastError = ''
-    foreach ($wait in 0, 3, 8) {
-        Wait-UdpSeconds $wait
-        $response = $null
-        try {
-            $request = [System.Net.WebRequest]::Create("https://github.com/$Repo/releases/latest")
-            $request.Method = 'HEAD'
-            $request.UserAgent = 'UDP'
-            $request.AllowAutoRedirect = $false
-            $request.Timeout = 20000
-            $response = $request.GetResponse()
-            if ([string]$response.Headers['Location'] -match '/releases/tag/([^/?#]+)$') { return [Uri]::UnescapeDataString($Matches[1]) }
-            $lastError = 'GitHub did not say which release is the latest'
-        }
-        catch { $lastError = $_.Exception.Message }
-        finally { if ($response) { $response.Dispose() } }
-        Write-UdpLog "Looking up the latest release of $Repo did not work: $lastError" -Level Warning
-    }
-    throw "Could not find the latest release of $Repo on GitHub ($lastError)."
-}
-
 # The address of one file of a release.
 function Get-UdpGitHubFileUrl {
     param([Parameter(Mandatory)][string]$Repo, [Parameter(Mandatory)][string]$Tag, [Parameter(Mandatory)][string]$Name)
     return "https://github.com/$Repo/releases/download/$([Uri]::EscapeDataString($Tag))/$([Uri]::EscapeDataString($Name))"
-}
-
-# The latest release as GitHub's API describes it, with the SHA256 digest of every file. Only asked
-# when nothing else gives that digest (see Get-UdpGitHubLatestTag for the API's limit).
-function Get-UdpGitHubLatestRelease {
-    param([Parameter(Mandatory)][string]$Repo)
-
-    Initialize-UdpNetwork
-    $uri = "https://api.github.com/repos/$Repo/releases/latest"
-    Write-UdpLog "Asking GitHub's API about the latest release of $Repo" -Level Detail
-    $headers = @{ 'User-Agent' = 'UDP'; 'Accept' = 'application/vnd.github+json' }
-    $lastError = ''
-    foreach ($wait in 0, 3, 8) {
-        Wait-UdpSeconds $wait
-        try { return Invoke-RestMethod -Uri $uri -Headers $headers -UseBasicParsing -TimeoutSec 20 -ErrorAction Stop }
-        catch {
-            $lastError = $_.Exception.Message
-            # Over the hourly limit: asking again now cannot help.
-            if ((Get-UdpHttpStatus $_.Exception) -in 403, 429) { break }
-        }
-    }
-    throw "GitHub's API did not describe the latest release of $Repo ($lastError)."
-}
-
-# Finds one asset of a release, by exact name or by wildcard pattern.
-function Get-UdpGitHubAsset {
-    param(
-        [Parameter(Mandatory)]$Release,
-        [string]$Name,
-        [string]$Pattern
-    )
-    $assets = @($Release.assets)
-    if ($Name) { $match = @($assets | Where-Object { $_.name -ceq $Name }) }
-    else { $match = @($assets | Where-Object { $_.name -like $Pattern }) }
-
-    if ($match.Count -eq 0) {
-        throw "Release $($Release.tag_name) has no asset matching '$Name$Pattern'."
-    }
-    return $match[0]
-}
-
-# GitHub publishes a SHA256 digest for every release asset ("sha256:<hex>").
-function Get-UdpGitHubAssetSha256 {
-    param([Parameter(Mandatory)]$Asset)
-    if ($Asset.digest -and $Asset.digest -match '^sha256:([0-9a-fA-F]{64})$') {
-        return $Matches[1].ToLowerInvariant()
-    }
-    return $null
-}
-
-# Reads the expected hash of one file from a SHA256SUMS text ("<64 hex>  <file name>" per line).
-function Get-UdpHashFromSums {
-    param(
-        [Parameter(Mandatory)][string]$SumsText,
-        [Parameter(Mandatory)][string]$FileName
-    )
-    foreach ($line in ($SumsText -split "`r?`n")) {
-        if ($line -match '^([0-9a-fA-F]{64})\s+\*?(.+?)\s*$' -and $Matches[2] -ceq $FileName) {
-            return $Matches[1].ToLowerInvariant()
-        }
-    }
-    return $null
 }

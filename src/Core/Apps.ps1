@@ -10,7 +10,7 @@
 
 function Get-UdpAppListPath {
     $user = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value
-    return (Join-Path $env:ProgramData "UDP\apps\$user.json")
+    return (Join-Path (Get-UdpDataFolder) "apps\$user.json")
 }
 
 function Test-UdpStoreApp {
@@ -26,9 +26,9 @@ function Get-UdpWebAddress {
     return $null
 }
 
-# Desktop programs as Settings > Apps lists them: named entries that are not hidden components or
-# updates. Read with .NET: about 20 times faster than Get-ItemProperty, and this runs after every step.
-function Get-UdpInstalledPrograms {
+# Windows' list of desktop programs with everything in it, also hidden components and updates. Read with
+# .NET: about 20 times faster than Get-ItemProperty, and that one gives up on a single damaged entry.
+function Get-UdpUninstallEntries {
     $places = @(
         @{ Id = 'HKLM64'; Hive = 'LocalMachine'; View = 'Registry64' }
         @{ Id = 'HKLM32'; Hive = 'LocalMachine'; View = 'Registry32' }
@@ -38,29 +38,55 @@ function Get-UdpInstalledPrograms {
     if (-not [Environment]::Is64BitOperatingSystem) { $places = @($places | Where-Object { $_.Id -ne 'HKLM64' }) }
     foreach ($place in $places) {
         $base = [Microsoft.Win32.RegistryKey]::OpenBaseKey([Microsoft.Win32.RegistryHive]$place.Hive, [Microsoft.Win32.RegistryView]$place.View)
+        $list = $null
         try {
             $list = $base.OpenSubKey('SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall')
             if (-not $list) { continue }
             foreach ($key in $list.GetSubKeyNames()) {
                 $entry = $null
-                try { $entry = $list.OpenSubKey($key) } catch { }
-                if (-not $entry) { continue }
-                $name = ([string]$entry.GetValue('DisplayName')).Trim()
-                if (-not $name -or [string]$entry.GetValue('SystemComponent') -eq '1' -or $entry.GetValue('ParentKeyName') -or $entry.GetValue('ReleaseType')) { continue }
-                $site = $null
-                foreach ($value in 'URLInfoAbout', 'HelpLink', 'URLUpdateInfo') { if (-not $site) { $site = Get-UdpWebAddress ([string]$entry.GetValue($value)) } }
-                [pscustomobject]@{
-                    id        = "$($place.Id)\$key"
-                    name      = $name
-                    version   = [string]$entry.GetValue('DisplayVersion')
-                    publisher = ([string]$entry.GetValue('Publisher')).Trim()
-                    site      = $site
-                    # winget's ID for it; '' when winget does not have it, nothing while that is not known.
-                    winget    = $null
+                # Damaged, or taken away at this very moment: the others still count.
+                try {
+                    $entry = $list.OpenSubKey($key)
+                    if (-not $entry) { continue }
+                    $name = ([string]$entry.GetValue('DisplayName')).Trim()
+                    if (-not $name) { continue }
+                    [pscustomobject]@{
+                        Id        = "$($place.Id)\$key"
+                        Name      = $name
+                        Version   = [string]$entry.GetValue('DisplayVersion')
+                        Publisher = ([string]$entry.GetValue('Publisher')).Trim()
+                        Location  = ([string]$entry.GetValue('InstallLocation')).Trim()
+                        Sites     = @(foreach ($value in 'URLInfoAbout', 'HelpLink', 'URLUpdateInfo') { [string]$entry.GetValue($value) })
+                        Hidden    = [bool]([string]$entry.GetValue('SystemComponent') -eq '1' -or $entry.GetValue('ParentKeyName') -or $entry.GetValue('ReleaseType'))
+                    }
                 }
+                catch { }
+                finally { if ($entry) { $entry.Dispose() } }
             }
         }
-        finally { $base.Dispose() }
+        finally {
+            if ($list) { $list.Dispose() }
+            $base.Dispose()
+        }
+    }
+}
+
+# Desktop programs as Settings > Apps lists them: without hidden components and updates.
+function Get-UdpInstalledPrograms {
+    $entries = @(Get-UdpUninstallEntries)
+    # Even a new Windows has some. None at all means that the list could not be read.
+    if ($entries.Count -eq 0) { throw 'the list is empty' }
+    foreach ($entry in $entries) {
+        if ($entry.Hidden) { continue }
+        [pscustomobject]@{
+            id        = $entry.Id
+            name      = $entry.Name
+            version   = $entry.Version
+            publisher = $entry.Publisher
+            site      = @($entry.Sites | ForEach-Object { Get-UdpWebAddress $_ } | Where-Object { $_ })[0]
+            # winget's ID for it; '' when winget does not have it, nothing while that is not known.
+            winget    = $null
+        }
     }
 }
 
@@ -69,7 +95,10 @@ function Get-UdpInstalledPrograms {
 function Get-UdpInstalledStoreApps {
     $null = [Windows.Management.Deployment.PackageManager,Windows.Management.Deployment,ContentType=WindowsRuntime]
     $manager = New-Object Windows.Management.Deployment.PackageManager
-    foreach ($package in $manager.FindPackagesForUser('')) {
+    $packages = @($manager.FindPackagesForUser(''))
+    # Every Windows has parts of itself in there. None at all means that the list could not be read.
+    if ($packages.Count -eq 0) { throw 'the list is empty' }
+    foreach ($package in $packages) {
         $kind = [string]$package.SignatureKind
         if ($package.IsFramework -or $package.IsResourcePackage -or $kind -eq 'System') { continue }
         # A program such as Edge or OneDrive brings a package of its own that is no app: the program
@@ -133,11 +162,7 @@ function Get-UdpInstalledApps {
 
     $found = @{ Programs = $null; Store = $null }
     foreach ($part in @(@('Programs', 'Get-UdpInstalledPrograms', 'programs'), @('Store', 'Get-UdpInstalledStoreApps', 'Store apps'))) {
-        try {
-            $apps = @(& $part[1])
-            if ($apps.Count -eq 0) { throw 'the list is empty' }
-            $found[$part[0]] = $apps
-        }
+        try { $found[$part[0]] = @(& $part[1]) }
         catch { Write-UdpLog "Windows did not list its $($part[2]): $($_.Exception.Message)" -Level Warning }
     }
     foreach ($part in 'Programs', 'Store') {
@@ -158,14 +183,18 @@ function Get-UdpPlainAppName {
 
 # Which of the apps in $Gone was updated to $New, if any. Several versions of a program can be
 # installed side by side (Python 3.9 and 3.12), so it is the one whose version is the most alike.
+# Two programs of the same name by different makers are never one.
 function Find-UdpReplacedApp {
     param([object[]]$Gone, $New)
     $plain = Get-UdpPlainAppName $New.name
+    $maker = Get-UdpPlainPublisher -Name $New.publisher
     $parts = @([string]$New.version -split '\.')
     $found = $null
     $most = -1
     foreach ($app in $Gone) {
         if ((Get-UdpPlainAppName $app.name) -ne $plain) { continue }
+        $other = Get-UdpPlainPublisher -Name $app.publisher
+        if ($maker -and $other -and $maker -ne $other) { continue }
         $old = @([string]$app.version -split '\.')
         $alike = 0
         while ($alike -lt $parts.Count -and $alike -lt $old.Count -and $parts[$alike] -eq $old[$alike]) { $alike++ }
@@ -203,21 +232,12 @@ function Compare-UdpApps {
 
 # Updated is empty when UDP has never looked before.
 function Read-UdpAppList {
-    $path = Get-UdpAppListPath
     $list = @{ Updated = ''; Installed = @(); Removed = @() }
-    if (-not (Test-Path -LiteralPath $path)) { return $list }
-    # Outside the "try" below on purpose, as in State.ps1: a file that is only locked is not damaged.
-    $text = Invoke-UdpFileRetry { [System.IO.File]::ReadAllText($path, [System.Text.Encoding]::UTF8) }
-    try {
-        $saved = $text | ConvertFrom-Json
-        if (-not $saved.updated) { throw 'it is not complete' }
+    $saved = Read-UdpJsonFile -Path (Get-UdpAppListPath) -Valid { param($Content) [bool]$Content.updated }
+    if ($saved) {
         $list.Installed = @($saved.installed | Where-Object { $_.id })
         $list.Removed = @($saved.removed | Where-Object { $_.id })
         $list.Updated = [string]$saved.updated
-    }
-    catch {
-        Copy-Item -LiteralPath $path -Destination "$path.damaged" -Force -ErrorAction SilentlyContinue
-        Write-UdpLog "The list of uninstalled apps is damaged and starts again (a copy is kept as $path.damaged): $($_.Exception.Message)" -Level Warning
     }
     return $list
 }
@@ -321,7 +341,10 @@ function ConvertFrom-UdpWingetDetails {
 # so this is done ahead. Returns nothing when winget cannot tell (it is missing, or older than 1.28, as
 # on a new PC); UDP then looks a program up by its name when it is put back.
 function Get-UdpWingetIds {
-    param([string]$Version)
+    param([Parameter(Mandatory)][hashtable]$Context, [string]$Version)
+    # The answers are kept with the programs, so only a new program is a reason to ask again.
+    $list = Invoke-UdpWithAppList -Context $Context -Action { Read-UdpAppList }
+    if (@($list.Installed | Where-Object { -not (Test-UdpStoreApp $_) -and $null -eq $_.winget }).Count -eq 0) { return $null }
     $winget = Get-UdpWingetPath
     if (-not $winget) { return $null }
     if ($Version -match '^v?(\d+)\.(\d+)' -and ([int]$Matches[1] -lt 1 -or ([int]$Matches[1] -eq 1 -and [int]$Matches[2] -lt 28))) {
@@ -355,9 +378,13 @@ function Set-UdpAppWingetIds {
 # asks winget about the programs. Returns what can be put back.
 function Invoke-UdpAppWatch {
     param([Parameter(Mandatory)][hashtable]$Context, [string]$By = '')
+    try { Remove-UdpOldRunFolders -Own $Context.Root; Remove-UdpOldFiles }
+    catch { Write-UdpLog "Old files could not be removed: $($_.Exception.Message)" -Level Detail }
     if ($Context.Sync) {
         $Context.Sync.RestoreOutcome = Get-UdpRestoreOutcome
         $Context.Sync.WindowsUpdate = Get-UdpWindowsUpdateState
+        try { $Context.Sync.LastBoot = (Get-CimInstance -ClassName Win32_OperatingSystem -ErrorAction Stop).LastBootUpTime }
+        catch { Write-UdpLog "Windows does not say when it was started: $($_.Exception.Message)" -Level Detail }
         try { $Context.Sync.RestorePoints = @(Get-UdpRestorePoints) }
         catch { Write-UdpLog "Windows does not list its restore points: $($_.Exception.Message)" -Level Detail }
     }
@@ -368,10 +395,10 @@ function Invoke-UdpAppWatch {
         if ($Context.Sync.UpdateReview) { Write-UdpLog $Context.Sync.UpdateReview -Level Info }
     }
     # After the look, because winget can take a while the first time it runs on a PC.
-    $ids = Get-UdpWingetIds -Version ([string]$Context.System.WingetVersion)
+    $ids = Get-UdpWingetIds -Context $Context -Version ([string]$Context.System.WingetVersion)
     if ($ids) { Set-UdpAppWingetIds -Context $Context -Ids $ids }
     $list = Invoke-UdpWithAppList -Context $Context -Action { Read-UdpAppList }
-    $known = 'winget was not asked'
+    $known = 'nothing new to ask winget about'
     if ($ids) { $known = "winget has $($ids.Count) of the programs" }
     Write-UdpLog "Installed now: $($list.Installed.Count) apps and programs ($known). Uninstalled earlier and not back: $($list.Removed.Count)." -Level Detail
     return @(Get-UdpPutBackItems -Context $Context)

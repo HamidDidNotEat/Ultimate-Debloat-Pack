@@ -18,15 +18,13 @@ function New-UdpPutBackWindow {
     Set-UdpWindowLogo -Window $window -Image $controls.Logo -Root $Context.Root
     Set-UdpWindowFit -Window $window
 
-    $timer = New-Object System.Windows.Threading.DispatcherTimer
-    $timer.Interval = [TimeSpan]::FromMilliseconds(200)
-    $timer.Add_Tick({ Update-UdpPutBackWindow })
+    $timer = New-UdpTimer -Milliseconds 200 -Action { Update-UdpPutBackWindow }
 
     # Mode: wait (UDP is still looking at the PC), list, run, done.
     # Rows: the rows of the list. StepRows: the ones shown while the apps are installed.
     $script:UdpPutBack = @{
         Context = $Context; Window = $window; Controls = $controls; Timer = $timer; Mode = 'wait'
-        Rows = @(); StepRows = @{}; Job = $null; Sync = $null; CloseWhenDone = $false; Problem = ''; Offline = $false
+        Rows = @(); StepRows = @{}; Job = $null; Ending = $null; Sync = $null; CloseWhenDone = $false; AskingToClose = $false; Problem = ''; Offline = $false
         Step = ''; Watch = $null
     }
 
@@ -44,8 +42,7 @@ function New-UdpPutBackWindow {
 # Opening a page can fail, for example without a browser: that is said, and changes nothing else.
 function Open-UdpPutBackPage {
     param([string]$Address)
-    try { Open-UdpPage -Address $Address }
-    catch { [System.Windows.MessageBox]::Show("Windows could not open this page:`r`n$Address`r`n`r`n$($_.Exception.Message)", 'UDP', 'OK', 'Warning') | Out-Null }
+    Invoke-UdpClick -Problem "Windows could not open this page: $Address" -Action { Open-UdpPage -Address $Address }
 }
 
 function New-UdpPageButton {
@@ -167,9 +164,9 @@ function Update-UdpPutBackButton {
     $warning = $p.Problem
     $c.WarningButton.Visibility = 'Collapsed'
     if ($warning) { }
-    elseif ($p.Offline) { $warning = 'This PC is not online yet. UDP needs the internet to put apps back.' }
+    elseif ($p.Offline) { $warning = 'This PC is not online. UDP needs the internet to put apps back.' }
     elseif (-not $p.Context.System.Winget) {
-        $warning = 'winget is missing on this PC, and UDP needs it to install most apps by itself. Install "App Installer" from the Microsoft Store, then start UDP again.'
+        $warning = 'winget is missing on this PC or too old, and UDP needs it to install most apps by itself. Get "App Installer" from the Microsoft Store, then close this window and open it again.'
         $c.WarningButton.Visibility = 'Visible'
     }
     $c.WarningText.Text = $warning
@@ -181,6 +178,8 @@ function Start-UdpPutBack {
     $c = $p.Controls
     $chosen = @(Get-UdpPutBackChoice)
     if ($p.Mode -ne 'list' -or $p.Offline -or $chosen.Count -eq 0) { return }
+    # The connection can be gone since UDP was opened.
+    if (-not (Test-UdpNetwork)) { Show-UdpMessage -Text 'This PC is not connected to the internet right now. Connect it, then try again.' -Icon 'Warning'; return }
 
     $p.Mode = 'run'
     $p.Step = ''
@@ -201,7 +200,6 @@ function Start-UdpPutBack {
     $worker = $p.Context.Clone()
     $p.Sync = New-UdpSync
     $p.Sync.LogQueue = $p.Context.Sync.LogQueue
-    $p.Sync.LogLock = $p.Context.Sync.LogLock
     $worker.Sync = $p.Sync
     Write-UdpLog "Chosen to put back: $(($chosen | ForEach-Object { $_.Name }) -join ', ')" -Level Step
     $p.Job = Start-UdpBackground -Context $worker -Function 'Invoke-UdpPutBack' -Parameters @{ Items = $chosen }
@@ -249,11 +247,12 @@ function Complete-UdpPutBack {
     $c = $p.Controls
     $results = @($p.Job.Shared.Result | Where-Object { $_ })
     $problem = $p.Job.Shared.Error
-    Stop-UdpBackground -Job $p.Job
+    [void](Stop-UdpBackground -Job $p.Job)
     $p.Job = $null
     $p.Mode = 'done'
     $c.ActivityBox.Visibility = 'Collapsed'
-    if ($p.CloseWhenDone) { $p.Window.Close(); return }
+    # Not while the window asks whether to close at once: it sees then that everything is over.
+    if ($p.CloseWhenDone) { if (-not $p.AskingToClose) { $p.Window.Close() }; return }
 
     foreach ($result in $results) {
         $row = $p.StepRows[$result.Key]
@@ -278,16 +277,20 @@ function Test-UdpPutBackCanClose {
     $p = $script:UdpPutBack
     if ($p.Mode -ne 'run' -or -not $p.Job) { return $true }
     if ($p.CloseWhenDone) {
-        $answer = [System.Windows.MessageBox]::Show($p.Window, 'UDP is still finishing the current app. Close the window right now anyway?', 'UDP', 'YesNo', 'Warning', 'No')
-        if ($answer -ne 'Yes' -and $p.Mode -eq 'run') { return $false }
-        Stop-UdpBackground -Job $p.Job
+        $p.AskingToClose = $true
+        $now = Request-UdpYesNo -Text 'UDP is still finishing the current app. Close the window right now anyway? UDP then ends this installation in the middle.' -Icon 'Warning' -Default 'No' -Owner $p.Window
+        $p.AskingToClose = $false
+        if (-not $now -and $p.Mode -eq 'run') { return $false }
+        # The thread ends its program and then itself; Show-UdpPutBackWindow waits for it.
+        $p.Sync.StopNow = $true
+        $p.Ending = $p.Job
         $p.Job = $null
         return $true
     }
-    $answer = [System.Windows.MessageBox]::Show($p.Window, "Stop after the current app ($($p.Sync.CurrentStep))?`r`n`r`nUDP lets this one finish and then closes the window. The others are not installed.", 'UDP', 'YesNo', 'Question')
+    $stop = Request-UdpYesNo -Text "Stop after the current app ($($p.Sync.CurrentStep))?`r`n`r`nUDP lets this one finish and then closes the window. The others are not installed." -Owner $p.Window
     # Everything can have finished while the question was on screen.
-    if ($p.Mode -ne 'run') { return ($answer -eq 'Yes') }
-    if ($answer -eq 'Yes') {
+    if ($p.Mode -ne 'run') { return $stop }
+    if ($stop) {
         $p.CloseWhenDone = $true
         $p.Sync.Aborted = $true
     }
@@ -311,4 +314,5 @@ function Show-UdpPutBackWindow {
     $script:UdpPutBack.Timer.Start()
     [void]$window.ShowDialog()
     $script:UdpPutBack.Timer.Stop()
+    if ($script:UdpPutBack.Ending -and -not (Close-UdpBackground -Job $script:UdpPutBack.Ending)) { Write-UdpLog 'The installation did not end in time.' -Level Warning }
 }

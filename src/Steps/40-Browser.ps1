@@ -5,7 +5,7 @@
 # exactly those and nothing that was configured before.
 # Chrome and Brave get English as their recommended language (you can still change it), like UDP;
 # Firefox is installed in English already.
-# The default browser is never changed programmatically: UDP opens Settings > Default apps.
+# Windows does not let programs change the default browser: UDP opens Settings and shows what to click.
 
 function Test-UdpBrowserAvailable {
     param([hashtable]$Context)
@@ -42,23 +42,48 @@ function Get-UdpBrowserPlan {
     if ($Options.Taskbar) {
         $lines += "Taskbar: replace Edge with $($browser.name) through the taskbar layout policy, applied at the next sign-in (you can still unpin anything later)"
     }
-    if ($Options.SetDefault -and (Test-UdpDefaultAssociationsSupported -Context $Context).Available) {
-        $lines += "Default apps: make $($browser.name) the default for all its link and file types through the default associations policy, applied once at the next sign-in"
-    }
-    else {
-        $lines += 'Open Settings > Default apps so you can choose your default browser'
-    }
+    if ($Options.SetDefault) { $lines += "Open Settings > Default apps and show you the click that makes $($browser.name) your default browser" }
     return $lines
 }
 
+# For everybody, for you only, or in a folder of its own: then it is found where browsers register
+# themselves with Windows. A test version (Beta, Nightly...) is another browser.
 function Test-UdpBrowserInstalled {
     param($Browser)
     foreach ($path in @($Browser.exePaths)) {
         if (Test-Path -LiteralPath (Expand-UdpPath $path)) { return $true }
     }
-    return $false
+    return (@(Get-UdpRegisteredBrowsers | Where-Object { $_.Key -like $Browser.startMenuInternet -and "$($_.Key) $($_.Name)" -notmatch '\b(Beta|Dev|Developer|Nightly|Canary|SxS)\b' }).Count -gt 0)
 }
 
+# With winget, and if that does not work with the browser's own setup. Returns '' once it is installed,
+# otherwise why not, in plain words.
+function Install-UdpBrowser {
+    param([hashtable]$Context, $Browser)
+
+    $reasons = @()
+    if (Get-UdpWingetPath) {
+        $install = Install-UdpWingetPackage -Context $Context -Id $Browser.winget -Label $Browser.name
+        if ($Context.DryRun) { return '' }
+        if (Test-UdpBrowserInstalled -Browser $Browser) { return '' }
+        if ($install.ExitCode -eq $script:UdpStoppedCode) { return 'You stopped the installation.' }
+        if ($install.Success) { $reasons += 'winget says that it is installed, but it is not on this PC.' }
+        else { $reasons += Get-UdpWingetProblem -Code $install.ExitCode }
+        Write-UdpLog "winget could not install $($Browser.name): $($reasons[0]) Trying its official setup." -Level Warning
+    }
+    if ($Context.DryRun) {
+        Write-UdpLog "[dry run] would download and install $($Browser.name) from $($Browser.direct.url)" -Level DryRun
+        return ''
+    }
+    if ($Context.System.Architecture -eq 'x86') { return ((@($reasons) + 'Its official setup needs a 64-bit Windows.') -join ' ') }
+    $code = Install-UdpBrowserDirect -Context $Context -Browser $Browser
+    if (Test-UdpBrowserInstalled -Browser $Browser) { return '' }
+    if ($code -eq $script:UdpStoppedCode) { $reasons += 'You stopped its official setup.' }
+    else { $reasons += "Its official setup ended with code $code." }
+    return ($reasons -join ' ')
+}
+
+# Downloads, checks and runs the browser's own setup. Returns its exit code.
 function Install-UdpBrowserDirect {
     param([hashtable]$Context, $Browser)
 
@@ -67,16 +92,16 @@ function Install-UdpBrowserDirect {
     Get-UdpCheckedFile -Uri $Browser.direct.url -OutFile $installer -Label $Browser.name -Signer $Browser.integrity.expectedSigner | Out-Null
 
     Set-UdpStepText "Installing $($Browser.name)"
+    $program = $installer
+    $arguments = @($Browser.direct.silentArguments)
     if ($installer -like '*.msi') {
-        $msiexec = Join-Path $env:SystemRoot 'System32\msiexec.exe'
-        $code = Invoke-UdpProcess -FilePath $msiexec -ArgumentList (@('/i', $installer) + @($Browser.direct.silentArguments)) -Label "$($Browser.name) installer"
+        $program = Join-Path $env:SystemRoot 'System32\msiexec.exe'
+        $arguments = @('/i', $installer) + $arguments
     }
-    else {
-        $code = Invoke-UdpProcess -FilePath $installer -ArgumentList @($Browser.direct.silentArguments) -Label "$($Browser.name) installer"
-    }
-    # 3010 = success, restart required (Windows Installer).
-    return ($code -eq 0 -or $code -eq 3010)
+    return (Invoke-UdpProcess -FilePath $program -ArgumentList $arguments -Label "$($Browser.name) installer" -Name "The installation of $($Browser.name)" -StopText 'Stop the installation' -Activity "Installing $($Browser.name)")
 }
+
+# ---------------------------------------------------------------- policies
 
 # Reads an ExtensionSettings policy value as an object (empty object if the value is not set).
 function Read-UdpExtensionPolicy {
@@ -92,15 +117,26 @@ function Read-UdpExtensionPolicy {
 function Write-UdpExtensionPolicy {
     param([string]$Key, [string]$ValueName, [string]$ValueType, $Policy)
     $json = ConvertTo-Json -InputObject $Policy -Depth 6 -Compress
-    if (-not (Test-Path -LiteralPath $Key)) { New-Item -Path $Key -Force | Out-Null }
+    if (-not (Test-Path -LiteralPath $Key)) { New-Item -Path $Key -Force -ErrorAction Stop | Out-Null }
     if ($ValueType -eq 'MultiString') {
-        New-ItemProperty -Path $Key -Name $ValueName -PropertyType MultiString -Value @($json) -Force | Out-Null
+        New-ItemProperty -Path $Key -Name $ValueName -PropertyType MultiString -Value @($json) -Force -ErrorAction Stop | Out-Null
     }
     else {
-        New-ItemProperty -Path $Key -Name $ValueName -PropertyType String -Value $json -Force | Out-Null
+        New-ItemProperty -Path $Key -Name $ValueName -PropertyType String -Value $json -Force -ErrorAction Stop | Out-Null
     }
 }
 
+# What UDP writes for one extension.
+function Get-UdpExtensionSettings {
+    param($Policy, $Extension)
+    $settings = [ordered]@{ installation_mode = $Policy.installationMode }
+    if ($Policy.flavor -eq 'firefox') { $settings.install_url = $Extension.installUrl }
+    else { $settings.update_url = $Policy.updateUrl }
+    return $settings
+}
+
+# Returns the names of the extensions: Added (UDP's policy is set) and Theirs (somebody else has a policy for
+# it already, and that one stays). Throws when Windows does not take the policy.
 function Set-UdpBrowserExtensionPolicy {
     param([hashtable]$Context, [string]$BrowserId, $Browser, [object[]]$Extensions)
 
@@ -110,36 +146,36 @@ function Set-UdpBrowserExtensionPolicy {
     $ownedBefore = @()
     if ($entry) { $ownedBefore = @($entry.ExtensionIds) }
 
-    $keyExisted = Test-Path -LiteralPath $policy.key
+    $createdKeys = @(Get-UdpMissingRegistryKeys -Key $policy.key)
     $current = Read-UdpExtensionPolicy -Key $policy.key -ValueName $policy.valueName
     $valueExisted = [bool]$current
     if (-not $current) { $current = New-Object psobject }
 
+    $result = @{ Added = @(); Theirs = @() }
     $added = @()
     foreach ($extension in $Extensions) {
         $existing = $current.PSObject.Properties[$extension.id]
         if ($existing -and $ownedBefore -notcontains $extension.id) {
             Write-UdpLog "$($extension.name) is already configured by an existing policy; UDP leaves it unchanged." -Level Info
+            $result.Theirs += $extension.name
             continue
         }
-        $settings = [ordered]@{ installation_mode = $policy.installationMode }
-        if ($policy.flavor -eq 'firefox') { $settings.install_url = $extension.installUrl }
-        else { $settings.update_url = $policy.updateUrl }
+        $settings = Get-UdpExtensionSettings -Policy $policy -Extension $extension
         $current | Add-Member -NotePropertyName $extension.id -NotePropertyValue ([pscustomobject]$settings) -Force
         $added += $extension.id
+        $result.Added += $extension.name
         Write-UdpLog "Policy: $($extension.name) ($($extension.id)) -> $($policy.installationMode)" -Level Info
     }
 
-    if ($added.Count -eq 0) { return }
+    if ($added.Count -eq 0) { return $result }
 
     if ($Context.DryRun) {
         $json = ConvertTo-Json -InputObject $current -Depth 6 -Compress
         Write-UdpLog "[dry run] would write $($policy.key)\$($policy.valueName) = $json" -Level DryRun
-        return
+        return $result
     }
 
-    Write-UdpExtensionPolicy -Key $policy.key -ValueName $policy.valueName -ValueType $policy.valueType -Policy $current
-
+    # Noted first: should something go wrong in between, the revert still knows about it.
     if ($entry) {
         $entry.ExtensionIds = @(@($entry.ExtensionIds) + $added | Select-Object -Unique)
     }
@@ -151,95 +187,188 @@ function Set-UdpBrowserExtensionPolicy {
             ValueType    = $policy.valueType
             ExtensionIds = $added
             CreatedValue = (-not $valueExisted)
-            CreatedKey   = (-not $keyExisted)
+            CreatedKey   = ($createdKeys.Count -gt 0)
+            CreatedKeys  = $createdKeys
         }
     }
     Save-UdpState -State $state
+
+    Write-UdpExtensionPolicy -Key $policy.key -ValueName $policy.valueName -ValueType $policy.valueType -Policy $current
+    $written = Read-UdpExtensionPolicy -Key $policy.key -ValueName $policy.valueName
+    if (@($added | Where-Object { -not $written -or -not $written.PSObject.Properties[$_] }).Count -gt 0) { throw "Windows did not keep the policy for the extensions of $($Browser.name)." }
+    return $result
 }
 
-# Removes the policies UDP created: extensions, browser language, taskbar layout and default apps
-# (used by the welcome page button and -RevertBrowserPolicies).
+# The places in the registry where UDP writes a policy of Windows or of a browser's language, by the name it
+# has in state.json: Key, Values (name and what UDP writes) and File. Nothing else is ever reverted, whatever
+# state.json says.
+function Get-UdpPolicyPlaces {
+    param([hashtable]$Context)
+    $tool = Get-UdpToolConfig -Context $Context -Id 'browser'
+    $file = Join-Path (Get-UdpDataFolder) $tool.taskbarLayout.fileName
+    $places = @{ TaskbarLayout = @{ Key = [string]$tool.taskbarLayout.policyKey; Values = @{ StartLayoutFile = $file; LockedStartLayout = 1 }; File = $file } }
+    foreach ($browser in $tool.browsers.PSObject.Properties) {
+        $policy = $browser.Value.languagePolicy
+        if ($policy) { $places["BrowserLanguage-$($browser.Name)"] = @{ Key = [string]$policy.key; Values = @{ [string]$policy.valueName = [string]$policy.value }; File = '' } }
+    }
+    # Set by earlier versions of UDP only.
+    foreach ($old in $tool.retiredPolicies.PSObject.Properties) {
+        if (-not $old.Value.policyKey) { continue }
+        $file = Join-Path (Get-UdpDataFolder) $old.Value.fileName
+        $values = @{}
+        foreach ($name in $old.Value.values) { $values[[string]$name] = $file }
+        $places[$old.Name] = @{ Key = [string]$old.Value.policyKey; Values = $values; File = $file }
+    }
+    return $places
+}
+
+function Get-UdpRegistryValue {
+    param([string]$Key, [string]$Name)
+    $item = Get-ItemProperty -LiteralPath $Key -Name $Name -ErrorAction SilentlyContinue
+    if ($item) { return $item.$Name }
+    return $null
+}
+
+# Empty keys that UDP had created, the deepest first: only the key of the policy itself and the ones above it.
+function Remove-UdpEmptyKeys {
+    param([string[]]$Keys, [string[]]$PolicyKeys)
+    # The deepest ones first: a key is only empty once the ones below it are gone.
+    foreach ($key in ($Keys | Where-Object { $_ } | Select-Object -Unique | Sort-Object -Property Length -Descending)) {
+        if (@($PolicyKeys | Where-Object { "$_\".StartsWith("$key\", [StringComparison]::OrdinalIgnoreCase) }).Count -eq 0 -or -not (Test-Path -LiteralPath $key)) { continue }
+        $item = Get-Item -LiteralPath $key -ErrorAction SilentlyContinue
+        if (-not $item -or $item.ValueCount -gt 0 -or $item.SubKeyCount -gt 0) { continue }
+        Remove-Item -LiteralPath $key -Force -ErrorAction SilentlyContinue
+        if (-not (Test-Path -LiteralPath $key)) { Write-UdpLog "Removed the empty key $key" -Level Info }
+    }
+}
+
+# Removes the policies UDP created: extensions, browser language and taskbar layout, and the one for the
+# default apps of earlier versions (used by the welcome page button and -RevertBrowserPolicies).
+# Returns Removed (how many), and Kept: what is still there and why, in plain words. What could not be removed
+# stays in state.json, so it can be tried again. In a dry run nothing is removed, only said.
 function Remove-UdpBrowserPolicies {
     param([hashtable]$Context)
 
+    $result = @{ Removed = 0; Kept = @() }
     $state = Get-UdpState
     if ($state.BrowserPolicies.Count -eq 0 -and $state.SystemPolicies.Count -eq 0) {
-        Write-UdpLog 'No browser policies created by UDP were found.' -Level Info
-        return 0
+        Write-UdpLog 'No policies created by UDP were found.' -Level Info
+        return $result
     }
+    $would = ''
+    if ($Context.DryRun) { $would = '[dry run] would have ' }
+    $places = Get-UdpPolicyPlaces -Context $Context
+    $tool = Get-UdpToolConfig -Context $Context -Id 'browser'
+    $later = @{ System = @(); Browser = @() }
+    # Keys that UDP had made for its policies, and the keys of those policies.
+    $created = @()
+    $policyKeys = @()
 
-    $removed = 0
-
-    # Windows policies (taskbar layout, default apps) and browser language policies: remove only the
-    # values UDP created, its file, and the keys it created if they are empty now. Done first, so a
-    # browser key emptied here can be removed with the extension policies below.
+    # Windows policies and browser language policies.
     foreach ($entry in $state.SystemPolicies) {
-        foreach ($valueName in $entry.Values) {
-            if (Get-ItemProperty -Path $entry.Key -Name $valueName -ErrorAction SilentlyContinue) {
-                Remove-ItemProperty -Path $entry.Key -Name $valueName -ErrorAction SilentlyContinue
-                $removed++
-                Write-UdpLog "Removed the policy value $valueName from $($entry.Key) ($($entry.Name))" -Level Info
+        $place = $places[$entry.Name]
+        if (-not $place -or $place.Key -ne $entry.Key) {
+            $result.Kept += "$($entry.Name): UDP does not set such a policy in $($entry.Key), so it does not touch it"
+            continue
+        }
+        $there = @($place.Values.Keys | Where-Object { $null -ne (Get-UdpRegistryValue -Key $place.Key -Name $_) })
+        $changed = @($there | Where-Object { [string](Get-UdpRegistryValue -Key $place.Key -Name $_) -ne [string]$place.Values[$_] })
+        if ($changed.Count -gt 0) {
+            # Values that belong together: half of somebody else's policy would be worse than all of it.
+            $result.Kept += "$($entry.Name): somebody has changed it since ($($changed -join ', ') in $($place.Key))"
+            continue
+        }
+        $left = @()
+        foreach ($name in $there) {
+            if (-not $Context.DryRun) {
+                Remove-ItemProperty -LiteralPath $place.Key -Name $name -Force -ErrorAction SilentlyContinue
+                if ($null -ne (Get-UdpRegistryValue -Key $place.Key -Name $name)) { $left += $name; continue }
             }
+            $result.Removed++
+            Write-UdpLog "$($would)removed the policy value $name from $($place.Key) ($($entry.Name))" -Level Info
         }
-        if ($entry.File -and (Test-Path -LiteralPath $entry.File)) {
-            Remove-Item -LiteralPath $entry.File -Force -ErrorAction SilentlyContinue
-            Write-UdpLog "Removed $($entry.File)" -Level Info
+        if ($left.Count -gt 0) {
+            $result.Kept += "$($entry.Name): Windows did not let UDP remove $($left -join ', ') from $($place.Key)"
+            $later.System += $entry
+            continue
         }
-        foreach ($key in @($entry.CreatedKeys)) {
-            if ($key -and (Test-Path -LiteralPath $key)) {
-                $item = Get-Item -LiteralPath $key
-                if ($item.ValueCount -eq 0 -and $item.SubKeyCount -eq 0) {
-                    Remove-Item -LiteralPath $key -Force -ErrorAction SilentlyContinue
-                    Write-UdpLog "Removed the empty key $key" -Level Info
-                }
-            }
-        }
+        if ($Context.DryRun) { continue }
+        if ($place.File -and (Test-Path -LiteralPath $place.File)) { Remove-Item -LiteralPath $place.File -Force -ErrorAction SilentlyContinue }
+        $created += @($entry.CreatedKeys)
+        $policyKeys += $place.Key
     }
 
     foreach ($entry in $state.BrowserPolicies) {
-        $current = Read-UdpExtensionPolicy -Key $entry.Key -ValueName $entry.ValueName
-        if ($current) {
-            foreach ($id in $entry.ExtensionIds) {
-                if ($current.PSObject.Properties[$id]) {
-                    $current.PSObject.Properties.Remove($id)
-                    $removed++
-                    Write-UdpLog "Removed policy for $id from $($entry.Key)\$($entry.ValueName)" -Level Info
+        $browser = $null
+        if ($entry.Browser) { $browser = $tool.browsers.($entry.Browser) }
+        if (-not $browser -or $browser.policy.key -ne $entry.Key -or $browser.policy.valueName -ne $entry.ValueName) {
+            $result.Kept += "Extensions: UDP does not set such a policy in $($entry.Key), so it does not touch it"
+            continue
+        }
+        $policy = $browser.policy
+        $current = Read-UdpExtensionPolicy -Key $policy.key -ValueName $policy.valueName
+        $gone = @()
+        foreach ($id in $entry.ExtensionIds) {
+            $present = $null
+            if ($current) { $present = $current.PSObject.Properties[$id] }
+            if (-not $present) { continue }
+            $extension = $browser.extensions | Where-Object { $_.id -eq $id } | Select-Object -First 1
+            $name = $id
+            if ($extension) { $name = $extension.name }
+            # Exactly what UDP writes, or it is somebody else's by now.
+            $own = $extension -and (ConvertTo-Json -InputObject $present.Value -Compress) -eq (ConvertTo-Json -InputObject ([pscustomobject](Get-UdpExtensionSettings -Policy $policy -Extension $extension)) -Compress)
+            if (-not $own) { $result.Kept += "$name in $($browser.name): somebody has changed its policy since"; continue }
+            $gone += $id
+        }
+        if ($gone.Count -gt 0) {
+            if (-not $Context.DryRun) {
+                foreach ($id in $gone) { $current.PSObject.Properties.Remove($id) }
+                try {
+                    if (@($current.PSObject.Properties).Count -eq 0 -and $entry.CreatedValue) { Remove-ItemProperty -LiteralPath $policy.key -Name $policy.valueName -Force -ErrorAction Stop }
+                    else { Write-UdpExtensionPolicy -Key $policy.key -ValueName $policy.valueName -ValueType $policy.valueType -Policy $current }
+                }
+                catch { Write-UdpLog "$($policy.key)\$($policy.valueName): $($_.Exception.Message)" -Level Warning }
+                $current = Read-UdpExtensionPolicy -Key $policy.key -ValueName $policy.valueName
+                $left = @($gone | Where-Object { $current -and $current.PSObject.Properties[$_] })
+                if ($left.Count -gt 0) {
+                    $result.Kept += "Extensions of $($browser.name): Windows did not let UDP change $($policy.key)"
+                    $later.Browser += $entry
+                    continue
                 }
             }
-            if (@($current.PSObject.Properties).Count -eq 0 -and $entry.CreatedValue) {
-                Remove-ItemProperty -Path $entry.Key -Name $entry.ValueName -ErrorAction SilentlyContinue
-                Write-UdpLog "Removed $($entry.Key)\$($entry.ValueName) (UDP had created it)" -Level Info
-            }
-            else {
-                Write-UdpExtensionPolicy -Key $entry.Key -ValueName $entry.ValueName -ValueType $entry.ValueType -Policy $current
-            }
+            $result.Removed += $gone.Count
+            Write-UdpLog "$($would)removed the policy for $($gone -join ', ') from $($policy.key)\$($policy.valueName)" -Level Info
         }
-        # Remove the policy key only if UDP created it and nothing else is stored in it now.
-        if ($entry.CreatedKey -and (Test-Path -LiteralPath $entry.Key)) {
-            $key = Get-Item -LiteralPath $entry.Key
-            if ($key.ValueCount -eq 0 -and $key.SubKeyCount -eq 0) {
-                Remove-Item -LiteralPath $entry.Key -Force -ErrorAction SilentlyContinue
-                Write-UdpLog "Removed the empty key $($entry.Key)" -Level Info
-            }
-        }
+        # Before version 0.1.21 only the key of the policy itself was noted.
+        if ($entry.CreatedKey) { $created += @($policy.key) + @($entry.CreatedKeys) }
+        $policyKeys += $policy.key
     }
 
-    Save-UdpState -State @{ BrowserPolicies = @(); SystemPolicies = @(); LastRun = $state.LastRun }
-    Write-UdpLog "Browser policy revert finished: $removed policy entries removed. Restart the browser, and sign out and in again, to apply." -Level Success
-    return $removed
+    foreach ($text in $result.Kept) { Write-UdpLog "Left as it is. $text." -Level Warning }
+    if ($Context.DryRun) { return $result }
+    Remove-UdpEmptyKeys -Keys $created -PolicyKeys $policyKeys
+    $state.BrowserPolicies = $later.Browser
+    $state.SystemPolicies = $later.System
+    Save-UdpState -State $state
+    Write-UdpLog "Policy revert finished: $($result.Removed) removed, $($result.Kept.Count) left as they are. Restart the browser, and sign out and in again, to apply." -Level Success
+    return $result
 }
 
-# Sets a Windows policy value for UDP. If the value already holds something else (set by an
-# administrator or another tool), nothing is changed and $false is returned.
+# Sets a Windows policy value for UDP and looks whether Windows has kept it. If the value already holds
+# something else (set by an administrator or another tool), nothing is changed. Returns whether it is set.
 function Set-UdpPolicyValue {
     param([string]$Key, [string]$Name, $Value, [ValidateSet('String', 'ExpandString', 'DWord')][string]$Type)
-    $current = Get-ItemProperty -Path $Key -Name $Name -ErrorAction SilentlyContinue
-    if ($current -and [string]$current.$Name -ne [string]$Value) {
-        Write-UdpLog "$Name in $Key is already set to '$($current.$Name)' by someone else; UDP leaves it alone." -Level Warning
+    $current = Get-UdpRegistryValue -Key $Key -Name $Name
+    if ($null -ne $current -and [string]$current -ne [string]$Value) {
+        Write-UdpLog "$Name in $Key is already set to '$current' by someone else; UDP leaves it alone." -Level Warning
         return $false
     }
-    if (-not (Test-Path -LiteralPath $Key)) { New-Item -Path $Key -Force | Out-Null }
-    New-ItemProperty -Path $Key -Name $Name -Value $Value -PropertyType $Type -Force | Out-Null
+    try {
+        if (-not (Test-Path -LiteralPath $Key)) { New-Item -Path $Key -Force -ErrorAction Stop | Out-Null }
+        New-ItemProperty -Path $Key -Name $Name -Value $Value -PropertyType $Type -Force -ErrorAction Stop | Out-Null
+    }
+    catch { Write-UdpLog "Windows did not let UDP set $Name in $($Key): $($_.Exception.Message)" -Level Warning }
+    if ([string](Get-UdpRegistryValue -Key $Key -Name $Name) -ne [string]$Value) { return $false }
     Write-UdpLog "Policy: $Name = $Value in $Key" -Level Info
     return $true
 }
@@ -271,29 +400,30 @@ function Get-UdpMissingRegistryKeys {
 # ApplicationLocaleValue under ...\Recommended), so the browser opens in English like UDP and you
 # can still choose another language in its settings. Firefox has no languagePolicy: UDP installs
 # its en-US build. A value set by someone else is left alone (Set-UdpPolicyValue).
+# Returns Note (for the result of the step) and Ok.
 function Set-UdpBrowserLanguagePolicy {
     param([hashtable]$Context, [string]$BrowserId, $Browser)
 
     $policy = $Browser.languagePolicy
-    if (-not $policy) { return $null }
+    if (-not $policy) { return @{ Note = ''; Ok = $true } }
     if ($Context.DryRun) {
         Write-UdpLog "[dry run] would set $($policy.valueName) = $($policy.value) in $($policy.key) (recommended: $($Browser.name) opens in English, and you can still change it)" -Level DryRun
-        return $null
+        return @{ Note = ''; Ok = $true }
     }
 
     $name = "BrowserLanguage-$BrowserId"
     $previous = (Get-UdpState).SystemPolicies | Where-Object { $_.Name -eq $name } | Select-Object -First 1
-    $existed = [bool](Get-ItemProperty -Path $policy.key -Name $policy.valueName -ErrorAction SilentlyContinue)
-    $createdKeys = @(Get-UdpMissingRegistryKeys -Key $policy.key)
-    if (-not (Set-UdpPolicyValue -Key $policy.key -Name $policy.valueName -Value $policy.value -Type String)) { return $null }
+    $current = Get-UdpRegistryValue -Key $policy.key -Name $policy.valueName
+    # Somebody else has chosen a language for it, before UDP or since: that is how it is supposed to be.
+    if ($null -ne $current -and (-not $previous -or [string]$current -ne [string]$policy.value)) { return @{ Note = ''; Ok = $true } }
 
-    # Record it only if UDP wrote it, now or in an earlier run, so the revert never removes a value
-    # that someone else had set to English already.
-    if (-not $existed -or $previous) {
-        if ($previous -and $previous.CreatedKeys) { $createdKeys = @($previous.CreatedKeys) }
-        Add-UdpSystemPolicyState -Entry @{ Name = $name; Key = $policy.key; Values = @($policy.valueName); CreatedKeys = $createdKeys; Browser = $BrowserId }
-    }
-    return "$($Browser.name) opens in English (you can change its language in its settings)."
+    # Recorded only if UDP writes it, now or in an earlier run, so the revert never removes a value that
+    # someone else had set already. Before it is written: see Set-UdpBrowserExtensionPolicy.
+    $createdKeys = @(Get-UdpMissingRegistryKeys -Key $policy.key)
+    if ($previous -and $previous.CreatedKeys) { $createdKeys = @($previous.CreatedKeys) }
+    Add-UdpSystemPolicyState -Entry @{ Name = $name; Key = $policy.key; Values = @($policy.valueName); CreatedKeys = $createdKeys; Browser = $BrowserId }
+    if (Set-UdpPolicyValue -Key $policy.key -Name $policy.valueName -Value $policy.value -Type String) { return @{ Note = "$($Browser.name) opens in English (you can change its language in its settings)."; Ok = $true } }
+    return @{ Note = "$($Browser.name) opens in the language of Windows: its language could not be set."; Ok = $true }
 }
 
 # ---------------------------------------------------------------- taskbar
@@ -315,6 +445,8 @@ function Test-UdpTaskbarLayoutSupported {
 function Get-UdpBrowserShortcut {
     param($Browser)
     $targets = @($Browser.exePaths | ForEach-Object { (Expand-UdpPath $_).ToLowerInvariant() })
+    # It can be in any folder.
+    $targets += @(Get-UdpRegisteredBrowsers | Where-Object { $_.Key -like $Browser.startMenuInternet } | ForEach-Object { ([string]$_.Path).ToLowerInvariant() })
     $shell = New-Object -ComObject WScript.Shell
     foreach ($folder in @([Environment]::GetFolderPath('CommonPrograms'), [Environment]::GetFolderPath('Programs')) | Where-Object { $_ }) {
         foreach ($file in (Get-ChildItem -LiteralPath $folder -Filter '*.lnk' -File -ErrorAction SilentlyContinue)) {
@@ -323,6 +455,16 @@ function Get-UdpBrowserShortcut {
         }
     }
     return $null
+}
+
+# As in Windows' own description of this file: the layout counts for everybody on the PC, so a path in it
+# begins with a variable. https://learn.microsoft.com/windows/configuration/taskbar/pinned-apps
+function ConvertTo-UdpLayoutPath {
+    param([Parameter(Mandatory)][string]$Path)
+    foreach ($pair in @(@('%ALLUSERSPROFILE%', $env:ProgramData), @('%APPDATA%', $env:APPDATA))) {
+        if ($pair[1] -and $Path.StartsWith("$($pair[1])\", [StringComparison]::OrdinalIgnoreCase)) { return ($pair[0] + $Path.Substring($pair[1].Length)) }
+    }
+    return $Path
 }
 
 function New-UdpTaskbarLayoutXml {
@@ -355,32 +497,32 @@ function New-UdpTaskbarLayoutXml {
 # Replaces Edge with the new browser on the taskbar through the taskbar layout policy, the method
 # documented for organisations. Windows applies it at the next sign-in. Every pin carries
 # PinGeneration="1", so you can unpin anything later and Windows does not put it back.
-# Returns a short note for the step result.
+# Returns Note (for the result of the step) and Ok.
 function Set-UdpTaskbarLayout {
     param([hashtable]$Context, [string]$BrowserId, $Browser)
 
     $layout = (Get-UdpToolConfig -Context $Context -Id 'browser').taskbarLayout
     if (-not (Test-UdpTaskbarLayoutSupported -Context $Context)) {
         Write-UdpLog 'Taskbar: this Windows version cannot apply a taskbar layout that you can change later; the taskbar is left as it is.' -Level Warning
-        return 'Taskbar not changed (needs a newer Windows 11).'
+        return @{ Note = 'The taskbar was not changed: that needs a newer Windows 11.'; Ok = $false }
     }
 
     $shortcut = Get-UdpBrowserShortcut -Browser $Browser
     if (-not $shortcut) {
         if (-not $Context.DryRun) {
             Write-UdpLog "Taskbar: no Start menu shortcut of $($Browser.name) was found to pin; the taskbar is left as it is." -Level Warning
-            return 'Taskbar not changed (no Start menu shortcut found).'
+            return @{ Note = "The taskbar was not changed: $($Browser.name) has no shortcut in the Start menu."; Ok = $false }
         }
         $shortcut = Join-Path ([Environment]::GetFolderPath('CommonPrograms')) "$($Browser.name).lnk"
     }
 
     $pins = @()
     foreach ($pin in $layout.pins) {
-        if ($pin.type -eq 'Browser') { $pins += [pscustomobject]@{ type = 'DesktopLink'; id = $shortcut } }
+        if ($pin.type -eq 'Browser') { $pins += [pscustomobject]@{ type = 'DesktopLink'; id = (ConvertTo-UdpLayoutPath -Path $shortcut) } }
         else { $pins += $pin }
     }
     $xml = New-UdpTaskbarLayoutXml -Pins $pins
-    $file = Join-Path $env:ProgramData "UDP\$($layout.fileName)"
+    $file = Join-Path (Get-UdpDataFolder) $layout.fileName
     $values = @(
         @{ Name = 'StartLayoutFile'; Value = $file; Type = 'ExpandString' },
         @{ Name = 'LockedStartLayout'; Value = 1; Type = 'DWord' }
@@ -388,42 +530,34 @@ function Set-UdpTaskbarLayout {
 
     if ($Context.DryRun) {
         Write-UdpLog "[dry run] would write $file and set StartLayoutFile and LockedStartLayout in $($layout.policyKey):`r`n$xml" -Level DryRun
-        return 'Dry run: taskbar not changed.'
+        return @{ Note = ''; Ok = $true }
     }
 
     # Respect a taskbar layout set by an administrator or another tool.
     foreach ($value in $values) {
-        $current = Get-ItemProperty -Path $layout.policyKey -Name $value.Name -ErrorAction SilentlyContinue
-        if ($current -and [string]$current.($value.Name) -ne [string]$value.Value) {
-            Write-UdpLog "Taskbar: $($value.Name) is already set to '$($current.($value.Name))' by someone else; UDP leaves the taskbar alone." -Level Warning
-            return 'Taskbar not changed (a taskbar layout policy already exists).'
+        $current = Get-UdpRegistryValue -Key $layout.policyKey -Name $value.Name
+        if ($null -ne $current -and [string]$current -ne [string]$value.Value) {
+            Write-UdpLog "Taskbar: $($value.Name) is already set to '$current' by someone else; UDP leaves the taskbar alone." -Level Warning
+            return @{ Note = 'The taskbar was not changed: somebody else has set a layout for it.'; Ok = $false }
         }
     }
 
-    $folder = Split-Path -Parent $file
-    if (-not (Test-Path -LiteralPath $folder)) { New-Item -ItemType Directory -Path $folder -Force | Out-Null }
-    [System.IO.File]::WriteAllText($file, $xml, (New-Object System.Text.UTF8Encoding($false)))
+    # Recorded first, see Set-UdpBrowserExtensionPolicy.
+    $createdKeys = @(Get-UdpMissingRegistryKeys -Key $layout.policyKey)
+    $previous = (Get-UdpState).SystemPolicies | Where-Object { $_.Name -eq 'TaskbarLayout' } | Select-Object -First 1
+    if ($previous -and $previous.CreatedKeys) { $createdKeys = @($previous.CreatedKeys) }
+    Add-UdpSystemPolicyState -Entry @{ Name = 'TaskbarLayout'; Key = $layout.policyKey; Values = @('StartLayoutFile', 'LockedStartLayout'); CreatedKeys = $createdKeys; File = $file; Version = 1; Browser = $BrowserId }
+    Write-UdpFileSafely -Path $file -Text $xml
     foreach ($value in $values) {
-        Set-UdpPolicyValue -Key $layout.policyKey -Name $value.Name -Value $value.Value -Type $value.Type | Out-Null
+        if (Set-UdpPolicyValue -Key $layout.policyKey -Name $value.Name -Value $value.Value -Type $value.Type) { continue }
+        # Both or none: one of them alone means something else to Windows.
+        foreach ($set in $values) { Remove-ItemProperty -LiteralPath $layout.policyKey -Name $set.Name -Force -ErrorAction SilentlyContinue }
+        return @{ Note = 'The taskbar was not changed: Windows did not take the layout for it.'; Ok = $false }
     }
-    Add-UdpSystemPolicyState -Entry @{ Name = 'TaskbarLayout'; Key = $layout.policyKey; Values = @('StartLayoutFile', 'LockedStartLayout'); File = $file; Version = 1; Browser = $BrowserId }
-    return "Taskbar: Edge is replaced by $($Browser.name) at the next sign-in."
+    return @{ Note = "Taskbar: Edge is replaced by $($Browser.name) at the next sign-in. If one of your own pins is missing then, pin it again."; Ok = $true }
 }
 
-# ---------------------------------------------------------------- default apps
-
-# The default associations policy exists on Pro, Enterprise and Education (not Home), and applying
-# each association only once ("Suggested") needs Windows 11 22H2 or later.
-function Test-UdpDefaultAssociationsSupported {
-    param([hashtable]$Context)
-    if ([string]$Context.System.EditionID -like 'Core*') {
-        return New-UdpAvailability $false 'needs Windows Pro, Enterprise or Education (this PC runs Windows Home)'
-    }
-    if ([int]$Context.System.Build -lt 22621) { return New-UdpAvailability $false 'needs Windows 11 version 22H2 or later' }
-    # Windows' own description of the policy: it is applied "if the client machine is domain-joined".
-    if (-not $Context.System.DomainJoined) { return New-UdpAvailability $false 'only works on PCs that are joined to a company domain' }
-    return New-UdpAvailability $true
-}
+# ---------------------------------------------------------------- default browser
 
 # The link and file types the browser registers with Windows (its Capabilities key), which are the
 # rows Settings > Default apps shows for it.
@@ -450,81 +584,6 @@ function Get-UdpBrowserAssociations {
         }
     }
     return $null
-}
-
-function New-UdpDefaultAssociationsXml {
-    param($Associations, [int]$Version)
-    $application = [System.Security.SecurityElement]::Escape([string]$Associations.ApplicationName)
-    $lines = @(
-        '<?xml version="1.0" encoding="UTF-8"?>',
-        '<!-- Written by Ultimate Debloat Pack (UDP). Suggested="true": applied once per Version, so you can change your defaults later. -->',
-        "<DefaultAssociations Version=`"$Version`">"
-    )
-    foreach ($association in $Associations.Associations) {
-        $identifier = [System.Security.SecurityElement]::Escape([string]$association.Identifier)
-        $progId = [System.Security.SecurityElement]::Escape([string]$association.ProgId)
-        $lines += "  <Association Identifier=`"$identifier`" ProgId=`"$progId`" ApplicationName=`"$application`" Suggested=`"true`" />"
-    }
-    $lines += '</DefaultAssociations>'
-    return ($lines -join "`r`n")
-}
-
-# Makes the browser the default for every type it registers, through the default associations
-# policy (the method documented for organisations). UDP never writes Windows' protected
-# UserChoice settings itself. Returns a note when the policy is set, or $null when the user should
-# choose in Settings instead (Windows Home, older Windows, or a policy set by someone else).
-function Set-UdpDefaultAssociations {
-    param([hashtable]$Context, [string]$BrowserId, $Browser)
-
-    $config = (Get-UdpToolConfig -Context $Context -Id 'browser').defaultAssociations
-    $support = Test-UdpDefaultAssociationsSupported -Context $Context
-    if (-not $support.Available) {
-        Write-UdpLog "Default apps: the policy $($support.Reason); UDP opens Settings instead." -Level Info
-        return $null
-    }
-
-    $associations = Get-UdpBrowserAssociations -Browser $Browser
-    if (-not $associations) {
-        if ($Context.DryRun) {
-            Write-UdpLog "[dry run] would read the link and file types $($Browser.name) registers and make it their default through the default associations policy" -Level DryRun
-            return 'Dry run: default apps not changed.'
-        }
-        Write-UdpLog "Default apps: $($Browser.name) has not registered its link and file types with Windows; UDP opens Settings instead." -Level Warning
-        return $null
-    }
-
-    # Same browser and same types as last time: keep the Version, so Windows does not apply the
-    # defaults again over choices you made since. Anything else: next Version, applied once.
-    $file = Join-Path $env:ProgramData "UDP\$($config.fileName)"
-    $previous = (Get-UdpState).SystemPolicies | Where-Object { $_.Name -eq 'DefaultAssociations' } | Select-Object -First 1
-    $version = 1
-    if ($previous -and $previous.Version -gt 0) { $version = $previous.Version }
-    $xml = New-UdpDefaultAssociationsXml -Associations $associations -Version $version
-    $unchanged = (Test-Path -LiteralPath $file) -and ([System.IO.File]::ReadAllText($file) -eq $xml)
-    if ($previous -and -not $unchanged) {
-        $version = $previous.Version + 1
-        $xml = New-UdpDefaultAssociationsXml -Associations $associations -Version $version
-    }
-    $types = ($associations.Associations | ForEach-Object { $_.Identifier }) -join ', '
-
-    if ($Context.DryRun) {
-        Write-UdpLog "[dry run] would write $file and set $($config.valueName) in $($config.policyKey) ($types):`r`n$xml" -Level DryRun
-        return 'Dry run: default apps not changed.'
-    }
-
-    $current = Get-ItemProperty -Path $config.policyKey -Name $config.valueName -ErrorAction SilentlyContinue
-    if ($current -and [string]$current.($config.valueName) -ne $file) {
-        Write-UdpLog "Default apps: $($config.valueName) is already set to '$($current.($config.valueName))' by someone else; UDP opens Settings instead." -Level Warning
-        return $null
-    }
-
-    $folder = Split-Path -Parent $file
-    if (-not (Test-Path -LiteralPath $folder)) { New-Item -ItemType Directory -Path $folder -Force | Out-Null }
-    [System.IO.File]::WriteAllText($file, $xml, (New-Object System.Text.UTF8Encoding($false)))
-    Set-UdpPolicyValue -Key $config.policyKey -Name $config.valueName -Value $file -Type String | Out-Null
-    Add-UdpSystemPolicyState -Entry @{ Name = 'DefaultAssociations'; Key = $config.policyKey; Values = @($config.valueName); File = $file; Version = $version; Browser = $BrowserId }
-    Write-UdpLog "Default apps: $($Browser.name) becomes the default for $types at the next sign-in." -Level Info
-    return "Default apps: $($Browser.name) becomes the default for its $($associations.Associations.Count) link and file types at the next sign-in."
 }
 
 # Where you choose the default browser: the name Settings has for it ("Firefox", not "Mozilla
@@ -591,11 +650,41 @@ function Get-UdpDefaultBrowserBriefing {
     return ($lines -join "`r`n")
 }
 
+# Windows does not let a program choose the default browser, so you do it in its Settings, and UDP shows how.
+# Returns Note (for the result of the step) and Ok.
+function Request-UdpDefaultBrowser {
+    param([hashtable]$Context, $Browser)
+    $page = Get-UdpDefaultAppsPage -Context $Context -Browser $Browser
+    if (-not (Test-UdpBrowserIsDefault -Browser $Browser)) {
+        $title = "Make $($page.Name) your default browser"
+        $steps = Get-UdpDefaultBrowserBriefing -Page $page -Windows11 ([bool]$Context.System.IsWindows11)
+        # First in UDP's own window, like the guide of every tool, so nobody has to look for them.
+        $answer = Request-UdpDecision -Context $Context -Kind 'Briefing' -Title $title -Body $steps -Buttons @(
+            (New-UdpButton 'open' 'Open Settings' -Primary),
+            (New-UdpButton 'skip' 'Not now'))
+        if ($answer -eq 'open') {
+            Write-UdpLog "Opening $($page.Uri)" -Level Detail
+            Start-Process $page.Uri
+            $answer = Request-UdpDecision -Context $Context -Kind 'Info' -Beside -Title $title -Body $steps -Until { Test-UdpBrowserIsDefault -Browser $Browser } -Buttons @((New-UdpButton 'continue' 'Continue' -Primary))
+            # Settings is still in front.
+            if ($Context.Sync) { $Context.Sync.BringToFront = $true }
+        }
+    }
+    # UDP looks itself: the button is easy to miss.
+    $how = 'you can still change that in Settings > Apps > Default apps.'
+    switch (Test-UdpBrowserIsDefault -Browser $Browser) {
+        $true { return @{ Note = "$($page.Name) is your default browser."; Ok = $true } }
+        $false { return @{ Note = "$($page.Name) is not your default browser yet: $how"; Ok = $true } }
+    }
+    return @{ Note = "UDP could not see whether $($page.Name) is your default browser; $how"; Ok = $true }
+}
+
 function Invoke-UdpBrowser {
     param([hashtable]$Context, [hashtable]$Options)
 
     $browser = Get-UdpBrowserConfig -Context $Context -BrowserId $Options.Browser
     $notes = @()
+    $allDone = $true
 
     # 1. Install
     if (Test-UdpBrowserInstalled -Browser $browser) {
@@ -603,81 +692,49 @@ function Invoke-UdpBrowser {
         $notes += "$($browser.name) was already installed."
     }
     else {
-        $installed = $false
-        if (Get-UdpWingetPath) {
-            $install = Install-UdpWingetPackage -Context $Context -Id $browser.winget -Label $browser.name
-            $installed = $install.Success
-            if (-not $installed) { Write-UdpLog "winget could not install $($browser.name) (exit code $($install.ExitCode)); trying the official direct download." -Level Warning }
-        }
-        if (-not $installed) {
-            if ($Context.DryRun) {
-                Write-UdpLog "[dry run] would download and install $($browser.name) from $($browser.direct.url)" -Level DryRun
-                $installed = $true
-            }
-            else {
-                try { $installed = Install-UdpBrowserDirect -Context $Context -Browser $browser }
-                catch [System.Security.SecurityException] { return New-UdpStepResult -Status Skipped -Message $_.Exception.Message }
-            }
-        }
-        if (-not $Context.DryRun -and -not (Test-UdpBrowserInstalled -Browser $browser)) {
-            return New-UdpStepResult -Status Failed -Message "$($browser.name) could not be installed."
-        }
+        $problem = Install-UdpBrowser -Context $Context -Browser $browser
+        if ($problem) { return New-UdpStepResult -Status Failed -Message "$($browser.name) could not be installed. $problem" }
         $notes += "$($browser.name) installed."
     }
+    Set-UdpStepText "Setting up $($browser.name)"
 
     # 2. Extensions
-    Set-UdpStepText "Setting up $($browser.name)"
     $extensions = @(Get-UdpSelectedExtensions -Browser $browser -Options $Options)
     if ($extensions.Count -gt 0) {
-        Set-UdpBrowserExtensionPolicy -Context $Context -BrowserId $Options.Browser -Browser $browser -Extensions $extensions
-        $notes += "Extensions added by policy: $(($extensions | ForEach-Object { $_.name }) -join ', ')."
+        try {
+            $set = Set-UdpBrowserExtensionPolicy -Context $Context -BrowserId $Options.Browser -Browser $browser -Extensions $extensions
+            if ($set.Added.Count -gt 0) { $notes += "Extensions that $($browser.name) installs by itself: $($set.Added -join ', ')." }
+            if ($set.Theirs.Count -gt 0) { $notes += "Left as they are, because a policy for them exists already: $($set.Theirs -join ', ')." }
+        }
+        catch {
+            Write-UdpLog ($_ | Out-String).Trim() -Level Warning
+            $notes += "The extensions could not be added: $($_.Exception.Message)"
+            $allDone = $false
+        }
     }
 
     # 3. Language: English, like UDP (Chrome and Brave; Firefox is installed in English)
-    $languageNote = Set-UdpBrowserLanguagePolicy -Context $Context -BrowserId $Options.Browser -Browser $browser
-    if ($languageNote) { $notes += $languageNote }
-
     # 4. Taskbar: Edge's pin replaced by the new browser (applied at the next sign-in)
-    if ($Options.Taskbar) {
-        $notes += (Set-UdpTaskbarLayout -Context $Context -BrowserId $Options.Browser -Browser $browser)
+    $settings = @({ Set-UdpBrowserLanguagePolicy -Context $Context -BrowserId $Options.Browser -Browser $browser })
+    if ($Options.Taskbar) { $settings += { Set-UdpTaskbarLayout -Context $Context -BrowserId $Options.Browser -Browser $browser } }
+    # 5. Default browser
+    if ($Options.SetDefault -and -not $Context.DryRun) { $settings += { Request-UdpDefaultBrowser -Context $Context -Browser $browser } }
+    foreach ($setting in $settings) {
+        try { $done = & $setting }
+        catch [System.OperationCanceledException] { throw }
+        catch {
+            Write-UdpLog ($_ | Out-String).Trim() -Level Warning
+            $done = @{ Note = "Something else did not work: $($_.Exception.Message)"; Ok = $false }
+        }
+        if ($done.Note) { $notes += $done.Note }
+        if (-not $done.Ok) { $allDone = $false }
     }
 
-    # 5. Default browser: through the default associations policy where Windows supports it,
-    #    otherwise you choose it in Settings.
-    $defaultNote = $null
-    if ($Options.SetDefault) {
-        $defaultNote = Set-UdpDefaultAssociations -Context $Context -BrowserId $Options.Browser -Browser $browser
+    if ($Context.DryRun) {
+        if ($Options.SetDefault) { Write-UdpLog '[dry run] would open Settings > Default apps with instructions' -Level DryRun }
+        return New-UdpStepResult -Status Success -Message "Dry run: nothing installed or changed for $($browser.name)."
     }
-    if ($defaultNote) {
-        $notes += $defaultNote
-    }
-    elseif ($Context.DryRun) {
-        Write-UdpLog '[dry run] would open Settings > Default apps with instructions' -Level DryRun
-    }
-    else {
-        $page = Get-UdpDefaultAppsPage -Context $Context -Browser $browser
-        if (-not (Test-UdpBrowserIsDefault -Browser $browser)) {
-            $title = "Make $($page.Name) your default browser"
-            $steps = Get-UdpDefaultBrowserBriefing -Page $page -Windows11 ([bool]$Context.System.IsWindows11)
-            # First in UDP's own window, like the guide of every tool, so nobody has to look for them.
-            $answer = Request-UdpDecision -Context $Context -Kind 'Briefing' -Title $title -Body $steps -Buttons @(
-                (New-UdpButton 'open' 'Open Settings' -Primary),
-                (New-UdpButton 'skip' 'Not now'))
-            if ($answer -eq 'open') {
-                Write-UdpLog "Opening $($page.Uri)" -Level Detail
-                Start-Process $page.Uri
-                $answer = Request-UdpDecision -Context $Context -Kind 'Info' -Beside -Title $title -Body $steps -Until { Test-UdpBrowserIsDefault -Browser $browser } -Buttons @((New-UdpButton 'continue' 'Continue' -Primary))
-                # Settings is still in front.
-                if ($Context.Sync) { $Context.Sync.BringToFront = $true }
-            }
-        }
-        # UDP looks itself: the button is easy to miss.
-        switch (Test-UdpBrowserIsDefault -Browser $browser) {
-            $true { $notes += "$($page.Name) is your default browser." }
-            $false { $notes += "$($page.Name) is not your default browser yet: you can still change that in Settings > Apps > Default apps." }
-        }
-    }
-
-    if ($Context.DryRun) { return New-UdpStepResult -Status Success -Message "Dry run: nothing installed or changed for $($browser.name)." }
-    return New-UdpStepResult -Status Success -Message ($notes -join ' ')
+    $status = 'Success'
+    if (-not $allDone) { $status = 'Partial' }
+    return New-UdpStepResult -Status $status -Message ($notes -join ' ')
 }

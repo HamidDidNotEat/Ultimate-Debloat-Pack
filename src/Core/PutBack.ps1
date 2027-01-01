@@ -248,7 +248,7 @@ function Find-UdpWingetId {
     $plain = $Name -replace '\s*\((?=[^)]*(x64|x86|arm64|64-bit|32-bit|[a-z]{2}-[A-Z]{2}|User|Machine))[^)]*\)', '' -replace '(?<![\w.])v?\d+(\.\d+)+[\w.+-]*', ''
     $plain = (($plain -replace '\s+', ' ') -replace '[\s-]+$', '').Trim()
     foreach ($try in @($plain, $Name | Where-Object { $_ } | Select-Object -Unique)) {
-        $text = Get-UdpProcessText -FilePath $winget -ArgumentList @('show', '--name', $try, '--exact', '--source', 'winget', '--accept-source-agreements', '--disable-interactivity') -RetryCode $script:WingetCodes.InternalError
+        $text = Get-UdpProcessText -FilePath $winget -ArgumentList @('show', '--name', $try, '--exact', '--source', 'winget', '--accept-source-agreements', '--disable-interactivity') -RetryCode $script:WingetCodes.InternalError -CanStop
         if ($text -notmatch '(?m)^\S.*\[([^\[\]\s]+)\]\s*$') { continue }
         $id = $Matches[1]
         # The labels follow the language of Windows, so any line may be the one with the maker.
@@ -272,6 +272,7 @@ function Get-UdpWingetProblem {
         -1978334964 { return 'The installation was cancelled.' }                                  # 0x8A15010C
         -1978334957 { return 'It does not work on this version of Windows.' }                     # 0x8A150113
         -2147023838 { return 'A Windows service that is needed to install apps is switched off.' } # 0x80070422
+        $script:UdpStoppedCode { return 'You stopped the installation.' }
         { $_ -in -1978335174, -1978334961, -1978335205, -1978335204 } { return 'A policy on this PC does not allow it.' }  # 0x8A15003A, 0x8A15010F, 0x8A15001B, 0x8A15001C
     }
     if ($null -eq $Code) { return 'winget is missing on this PC.' }
@@ -319,12 +320,21 @@ function Install-UdpOfficeProduct {
     [System.IO.File]::WriteAllText($file, $configuration, (New-Object System.Text.UTF8Encoding($false)))
     Write-UdpLog "Configuration for $($setup.name): $configuration" -Level Detail
 
+    # Its entries in Windows' list, one for each language.
+    $entries = { Get-UdpInstalledPrograms | Where-Object { $_.id -like "HKLM*\$Product - *" } | ForEach-Object { ($_.id -split ' - ')[-1] } }
+    $before = @(& $entries)
     # It downloads a few GB and prints nothing meanwhile, so it may be silent for longer than others.
     Set-UdpStepText "Installing $Label"
-    $code = Invoke-UdpProcess -FilePath $exe -ArgumentList @('/configure', $file) -WorkingDirectory $folder -Label $setup.name -QuietSeconds 2700 -Activity (
+    $code = Invoke-UdpProcess -FilePath $exe -ArgumentList @('/configure', $file) -WorkingDirectory $folder -Label $setup.name -Name "The installation of $Label" -StopText 'Stop the installation' -QuietSeconds 2700 -LongSeconds 2700 -Activity (
         "Installing $Label with $($setup.name). It downloads a lot and does not say how far it is. This can take 10 to 30 minutes, longer with a slow connection.")
-    if (@(Get-UdpInstalledPrograms | Where-Object { $_.id -like "HKLM*\$Product - *" }).Count -gt 0) { return New-UdpStepResult -Status Success -Message 'It is back.' }
-    return New-UdpStepResult -Status Failed -Message "Microsoft's setup ended without installing it (code $code). Close all Office programs and try again. You can also get it from your Microsoft account."
+    if ($code -eq $script:UdpStoppedCode) { return New-UdpStepResult -Status Failed -Message (Get-UdpWingetProblem -Code $code) }
+    $there = @(& $entries)
+    $wanted = @($Languages | Where-Object { $_ })
+    $missing = @($wanted | Where-Object { $there -notcontains $_ })
+    if ($there.Count -gt 0 -and $missing.Count -eq 0 -and ($wanted.Count -gt 0 -or $there.Count -gt $before.Count)) { return New-UdpStepResult -Status Success -Message 'It is back.' }
+    $what = 'it'
+    if ($there.Count -gt 0 -and $missing.Count -gt 0) { $what = "the language $($missing -join ', ')" }
+    return New-UdpStepResult -Status Failed -Message "Microsoft's setup ended without installing $what (code $code). Close all Office programs and try again. You can also get it from your Microsoft account."
 }
 
 # The Store can be missing itself. Windows has a program of its own that installs it again.
@@ -350,8 +360,10 @@ function Repair-UdpStore {
 
 # Is an app really here again? winget's word is not enough: an installer can end without an error and
 # leave nothing behind. $true, $false, or nothing when UDP cannot tell this app by its name.
+# $Before: the IDs of the programs that were here before it was installed. A new one is it, whatever its
+# name is now.
 function Test-UdpAppIsBack {
-    param([Parameter(Mandatory)]$Item)
+    param([Parameter(Mandatory)]$Item, [string[]]$Before)
     $entry = $Item.Entry
     $family = [string]$Item.Way.Family
     if ($family) { return (@(Get-UdpInstalledStoreApps | Where-Object { $_.id -eq "Store\$family" }).Count -gt 0) }
@@ -360,8 +372,13 @@ function Test-UdpAppIsBack {
     }
     if (-not $Item.App) { return $null }
     $plain = Get-UdpPlainAppName $Item.App.name
-    if (@(Get-UdpInstalledPrograms | Where-Object { $_.id -eq $Item.App.id -or (Get-UdpPlainAppName $_.name) -eq $plain }).Count -gt 0) { return $true }
-    # Its new version may be called something else.
+    $programs = @(Get-UdpInstalledPrograms)
+    if (@($programs | Where-Object { $_.id -eq $Item.App.id -or (Get-UdpPlainAppName $_.name) -eq $plain }).Count -gt 0) { return $true }
+    $new = @($programs | Where-Object { $Before -and $Before -notcontains $_.id })
+    if ($new.Count -gt 0) {
+        Write-UdpLog "$($Item.Name) is back as $(($new | ForEach-Object { $_.name }) -join ', ')" -Level Info
+        return $true
+    }
     return $null
 }
 
@@ -388,7 +405,7 @@ function Restore-UdpApp {
     $id = $way.Id
     if (-not $id) {
         Start-UdpActivity
-        Set-UdpActivity -Text "Looking for $($Item.Name)"
+        Set-UdpActivity -Text "Looking for $($Item.Name)" -Button "Skip $($Item.Name)"
         try {
             if ($way.Method -eq 'store') { $id = Find-UdpStoreId -Context $Context -Family $way.Family }
             else { $id = Find-UdpWingetId -Name $Item.Name -Publisher $way.Publisher }
@@ -401,6 +418,8 @@ function Restore-UdpApp {
         Write-UdpLog "$($Item.Name) is $id" -Level Info
     }
 
+    $before = @()
+    try { $before = @(Get-UdpInstalledPrograms | ForEach-Object { $_.id }) } catch { }
     $source = @{ store = 'msstore'; winget = 'winget' }[$way.Method]
     $install = Install-UdpWingetPackage -Context $Context -Id $id -Source $source -Label $Item.Label
     if ($Context.DryRun) { return New-UdpStepResult -Status Success -Message 'Dry run: nothing was installed.' }
@@ -415,17 +434,16 @@ function Restore-UdpApp {
     }
     $missing = 0
     foreach ($part in $way.Also) { if (-not (Install-UdpWingetPackage -Context $Context -Id $part -Source 'msstore' -Label $Item.Label).Success) { $missing++ } }
-    if ($missing -gt 0) { return New-UdpStepResult -Status Partial -Message "It is back, but $missing of its parts could not be installed. Try again later." }
-    if ($install.RebootRequired) { return New-UdpStepResult -Status Success -Message 'It is back after the next restart.' }
 
     $back = $null
     Set-UdpStepText 'Checking that it is back'
     foreach ($attempt in 1..5) {
-        try { $back = Test-UdpAppIsBack -Item $Item } catch { Write-UdpLog "UDP could not check whether $($Item.Name) is back: $($_.Exception.Message)" -Level Detail; break }
-        if ($back -ne $false) { break }
+        try { $back = Test-UdpAppIsBack -Item $Item -Before $before } catch { Write-UdpLog "UDP could not check whether $($Item.Name) is back: $($_.Exception.Message)" -Level Detail; break }
+        if ($back) { break }
         # Some installers go on for a moment after they have ended.
         Wait-UdpSeconds 3
     }
+    if (-not $back -and $install.RebootRequired) { return New-UdpStepResult -Status Partial -Message 'Windows has to restart to finish the installation. Look for the app after that; if it is not there, try again.' }
     if ($back -eq $false) {
         Write-UdpLog "winget reported success, but Windows does not list $($Item.Name)." -Level Warning
         return New-UdpStepResult -Status Partial -Message 'winget says that it is installed, but Windows does not list it. Look for it in the Start menu; if it is not there, try again.'
@@ -435,6 +453,10 @@ function Restore-UdpApp {
         Write-UdpLog "$($Item.Name) is switched off by the Windows setting $off." -Level Warning
         return New-UdpStepResult -Status Partial -Message 'It is back, but a Windows setting keeps it switched off. A tool such as ShutUp10++ or Win11Debloat has set that: undo it there.'
     }
+    # winget knows the program, but Windows' list has nothing that UDP recognizes. It stays on the list.
+    if ($null -eq $back) { return New-UdpStepResult -Status Partial -Message 'winget says that it is installed, but UDP could not check it: Windows lists nothing under this name. Look for it in the Start menu.' }
+    if ($missing -gt 0) { return New-UdpStepResult -Status Partial -Message "It is back, but $missing of its parts could not be installed. Try again later." }
+    if ($install.RebootRequired) { return New-UdpStepResult -Status Success -Message 'It is back. Restart Windows once to finish the installation.' }
     if ($install.AlreadyInstalled) { return New-UdpStepResult -Status Success -Message 'It is already on this PC.' }
     return New-UdpStepResult -Status Success -Message 'It is back.'
 }

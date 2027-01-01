@@ -22,7 +22,7 @@
                            Text="Removing the wrong program can break hardware or games. Before BCU opens, UDP shows what not to remove: drivers, Visual C++ / .NET / DirectX runtimes, WebView2, Edge itself (removed later by UDP) and game anti-cheat services."/>
                 <TextBlock Text="How to undo" Style="{StaticResource SectionTitle}"/>
                 <TextBlock Style="{StaticResource Body}"
-                           Text="UDP notes what you uninstall. If you miss a program later, start UDP again and click &quot;Put apps back&quot; on the first page. It comes back like new, without its old settings. The restore point created at the start undoes more, but everything at once."/>
+                           Text="UDP notes what you uninstall. If you miss a program later, start UDP again and click &quot;Put apps back&quot; on the first page. It comes back like new, without its old settings. The restore point created at the start can bring desktop programs back too, but it puts everything back at once."/>
                 <TextBlock Text="Why it runs here" Style="{StaticResource SectionTitle}"/>
                 <TextBlock Style="{StaticResource Body}"
                            Text="After Win11Debloat, so the list is already shorter. Before the new browser is installed, so it cannot be removed by mistake. Startup entries are reviewed later in Autoruns, so BCU's startup manager is not needed."/>
@@ -30,11 +30,11 @@
         </Border>
 
         <TextBlock Text="Mode" Style="{StaticResource SectionTitle}"/>
-        <RadioButton x:Name="ModeRunOnce" GroupName="BcuMode" IsChecked="True" Content="Run once (portable version, deleted with UDP's temporary folder at the end)"/>
+        <RadioButton x:Name="ModeRunOnce" GroupName="BcuMode" IsChecked="True" Content="Run once (portable version, deleted at the end)"/>
         <TextBlock x:Name="RunOnceNote" Style="{StaticResource Muted}" Margin="22,0,0,6"/>
         <RadioButton x:Name="ModeInstall" GroupName="BcuMode" Content="Keep it installed (installed with winget)"/>
 
         <TextBlock Style="{StaticResource Muted}" Margin="0,12,0,0"
-                   Text="Source: github.com/BCUninstaller/Bulk-Crap-Uninstaller (Apache-2.0). BCU is not digitally signed, so UDP checks the SHA256 digest that GitHub publishes for the release file (portable) or relies on winget's hash check (installed)."/>
+                   Text="Source: github.com/BCUninstaller/Bulk-Crap-Uninstaller (Apache-2.0). BCU is not digitally signed, so UDP uses the release it was tested with and checks it against a SHA256 it knows (portable), or relies on winget's hash check (installed)."/>
     </StackPanel>
 </ScrollViewer>

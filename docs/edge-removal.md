@@ -25,10 +25,10 @@ With these, Edge's own uninstaller accepts to run in every country. The script d
 
 ## How UDP runs it
 
-1. Downloads the pinned revision and checks its SHA256. A file that does not match is deleted and downloaded once more; if it fails again, the step is skipped.
+1. Downloads the pinned revision and checks its SHA256. A file that does not match is deleted and downloaded once more; if it fails again, it is never run, and the step fails and offers *Try again*.
 2. Runs it unchanged with `powershell.exe -NoProfile -ExecutionPolicy Bypass -File ...`, with no window, and streams its output into the log.
-3. Waits until both Edge's entry in *Settings > Apps* and `msedge.exe` are gone: up to 5 minutes, or 15 seconds when the script stopped with an error (Edge's uninstaller then normally did not run).
-4. Checks the result. The step succeeds when Edge is gone and WebView2 is still present. Otherwise the step fails, the log says exactly what is left and shows the last lines of Edge's own uninstaller log (`msedge_installer.log`).
+3. Waits until both Edge's entry in *Settings > Apps* and `msedge.exe` are gone: up to 5 minutes, or 15 seconds when the script stopped with an error (Edge's uninstaller then normally did not run). A button on the Run page ends the wait earlier.
+4. Checks the result. The step succeeds when Edge is gone and WebView2 is still present. If Edge is still there, the step fails, the log says exactly what is left and shows the last lines of Edge's own uninstaller log (`msedge_installer.log`). If WebView2 went with it, the step ends as **Partial** and says how to get it back with *Put apps back*.
 5. Removes the leftover **Microsoft Edge** shortcuts on the desktop (yours and the all-users one) and in the Start menu. Only shortcuts that point to Edge's `msedge.exe` are removed, and only once Edge is gone.
 
 If Edge was already removed (for example by an earlier run), the step skips the script and only removes leftover shortcuts.
@@ -49,6 +49,11 @@ Checked in November 2026:
 - **Order:** this step runs after the browser step.
 - **In the wizard:** if no other browser is installed and the browser step is off, the Edge page shows a warning and requires explicit confirmation.
 - **During the run:** UDP checks again. If no other browser is found, it asks before removing Edge.
+
+## Before you remove it
+
+- **Passwords and favourites:** export them in Edge, or let Edge sync them with your Microsoft account. They stay on the PC, but you cannot open them without Edge.
+- **PDF files:** on most PCs Edge opens them. Firefox, Chrome and Brave can do that too: the first time you open a PDF afterwards, Windows asks which program to use.
 
 ## Things to know
 

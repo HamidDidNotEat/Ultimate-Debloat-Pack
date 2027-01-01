@@ -6,7 +6,7 @@
 function Get-UdpFileSha256 {
     param([Parameter(Mandatory)][string]$Path)
     $sha256 = [System.Security.Cryptography.SHA256]::Create()
-    $stream = [System.IO.File]::OpenRead($Path)
+    $stream = Invoke-UdpFileRetry { [System.IO.File]::OpenRead($Path) }
     try {
         return ([System.BitConverter]::ToString($sha256.ComputeHash($stream)) -replace '-', '').ToLowerInvariant()
     }
@@ -77,7 +77,12 @@ function Test-UdpSignature {
     )
 
     $name = Split-Path -Leaf $Path
-    $signature = Get-AuthenticodeSignature -LiteralPath $Path
+    if (-not (Test-Path -LiteralPath $Path)) {
+        $reason = 'the file is gone; an antivirus may have taken it away'
+        Write-UdpLog "Signature check FAILED for ${name}: $reason" -Level Error
+        return [pscustomobject]@{ Valid = $false; Signer = $null; Reason = $reason }
+    }
+    $signature = Get-AuthenticodeSignature -LiteralPath $Path -ErrorAction Stop
 
     if ($signature.Status -ne 'Valid') {
         $reason = "signature status is '$($signature.Status)'"

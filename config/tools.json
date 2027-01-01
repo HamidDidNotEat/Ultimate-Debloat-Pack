@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "project": {
     "name": "UDP (Ultimate Debloat Pack)",
-    "version": "0.1.21-test4",
+    "version": "0.1.21-test5",
     "repository": "HamidDidNotEat/Ultimate-Debloat-Pack",
     "website": "https://hamiddidnoteat.github.io/",
     "startCommand": "irm https://hamiddidnoteat.github.io/udp | iex",
@@ -21,25 +21,27 @@
       "winget": null,
       "githubRelease": {
         "repo": "Raphire/Win11Debloat",
+        "tag": "2026.12.28-r2",
         "asset": "Win11Debloat.zip",
-        "checksumsAsset": "SHA256SUMS"
+        "sha256": "6cac2552e22e577679bdd418e7cfef5bcff8f67d2422fc67f48e27cf1ee582fb"
       },
       "integrity": {
-        "method": "sha256sums",
-        "notes": "The script is not Authenticode-signed. The release zip is checked against the SHA256SUMS file published with the same release."
+        "method": "sha256-pinned",
+        "notes": "The script is not Authenticode-signed. Pinned to the release this version of UDP was tested with, and checked against this SHA256. To update: change tag and sha256 together, run the tests with -Online (they check every option, text and file UDP relies on), and compare the guide in src/Steps/10-Win11Debloat.ps1 with its window."
       },
       "entryScript": "Win11Debloat.ps1",
-      "baseArguments": [ "-Silent" ],
+      "defaultsArguments": [ "-Silent", "-RunDefaultsLite" ],
+      "defaultsArgumentsNotes": "-RunDefaultsLite applies the recommended settings and removes no app. The apps you leave ticked are added with -RemoveApps -Apps. UDP never uses -RunDefaults, which removes every recommended app without asking.",
       "language": {
         "argument": "-Language",
         "value": "en-US",
         "notes": "UDP and its guides are in English, so Win11Debloat is started in English too. Without -Language it follows the Windows display language. -Language is one of its control parameters, so it still opens its own window."
       },
-      "windowModeNotes": "In the 'own window' mode UDP starts Win11Debloat.ps1 with only -Language and -LogPath (and -WhatIf in a dry run). With only these control parameters Win11Debloat opens its own window, and exits when it is closed. On a PC without winget, UDP adds -Silent, also a control parameter: otherwise Win11Debloat waits for a key press in its minimized console and its window never opens.",
+      "windowModeNotes": "In the 'own window' mode UDP starts Win11Debloat.ps1 with only -Language and -LogPath (and -WhatIf in a dry run). With only these control parameters Win11Debloat opens its own window, and exits when it is closed.",
       "appList": {
         "file": "Config\\Apps.json",
         "texts": "Config\\Languages\\en-US\\Apps.json",
-        "notes": "Win11Debloat's own list of apps (SelectedByDefault marks the ones it recommends removing) and their English names. UDP shows the recommended ones it finds on the PC, and passes the ones left ticked with -RemoveApps -Apps <ids>."
+        "notes": "Win11Debloat's own list of apps (SelectedByDefault marks the ones it recommends removing) and their English names. UDP shows the recommended ones it finds on the PC, and passes the ones left ticked with -RemoveApps -Apps <ids>. When the list cannot be read, no app is removed."
       }
     },
     "shutup10": {
@@ -66,7 +68,7 @@
         "notes": "From ShutUp10++'s own command-line help: /lang:<code> sets its language (its example: OOSU10.exe MySettings.cfg /quiet /lang:en). Without it, ShutUp10++ follows the Windows display language."
       },
       "userConfigFile": "ooshutup10.cfg",
-      "userConfigNotes": "UDP ships no .cfg. Export your own from ShutUp10++ (File > Export settings) and save it as config/ooshutup10.cfg to enable silent mode."
+      "userConfigNotes": "UDP ships no .cfg. Export your own from ShutUp10++ (File > Export settings) and choose it on UDP's ShutUp10++ page; UDP keeps a copy in %ProgramData%\\UDP. A file with this name in UDP's own config folder is used too."
     },
     "bcu": {
       "name": "Bulk Crap Uninstaller",
@@ -78,16 +80,13 @@
       "winget": "Klocman.BulkCrapUninstaller",
       "githubRelease": {
         "repo": "BCUninstaller/Bulk-Crap-Uninstaller",
-        "assetPattern": "BCUninstaller_*_portable.7z",
-        "knownGood": {
-          "tag": "v6.3",
-          "asset": "BCUninstaller_6.3.0_portable.7z",
-          "sha256": "1ab75c8fdb88cfc8c05012ef21136f35e7c477bb58b7f69d7d3b4495179c5dc3"
-        }
+        "tag": "v6.3",
+        "asset": "BCUninstaller_6.3.0_portable.7z",
+        "sha256": "1ab75c8fdb88cfc8c05012ef21136f35e7c477bb58b7f69d7d3b4495179c5dc3"
       },
       "integrity": {
-        "method": "github-digest",
-        "notes": "Exception: BCU binaries are not Authenticode-signed (checked on v6.3). The portable archive is checked against the SHA256 digest GitHub publishes for the release asset; the installed version relies on winget's manifest hash."
+        "method": "sha256-pinned",
+        "notes": "Exception: BCU binaries are not Authenticode-signed (checked on v6.3). The portable archive is pinned to the release this version of UDP was tested with, and checked against this SHA256; the installed version relies on winget's manifest hash. To update: change tag, asset and sha256 together."
       },
       "exeName": "BCUninstaller.exe",
       "processName": "BCUninstaller",
@@ -115,12 +114,9 @@
         "notes": "Windows taskbar layout policy (Start Layout GPO: LockedStartLayout + StartLayoutFile). PinListPlacement=Replace removes the default pins such as Edge; every pin gets PinGeneration=1 so users can unpin it for good.",
         "docs": "https://learn.microsoft.com/windows/configuration/taskbar/pinned-apps"
       },
-      "defaultAssociations": {
-        "policyKey": "HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\System",
-        "valueName": "DefaultAssociationsConfiguration",
-        "fileName": "DefaultAssociations.xml",
-        "notes": "Group Policy 'Set a default associations configuration file' (Windows Pro, Enterprise, Education). Every association is marked Suggested=true (Windows 11 22H2+), so Windows applies it once per Version instead of at every sign-in.",
-        "docs": "https://learn.microsoft.com/windows/client-management/mdm/policy-csp-applicationdefaults"
+      "retiredPolicies": {
+        "notes": "UDP 0.1.7 to 0.1.20 could also set this policy for the default apps. Windows only follows it on PCs that are joined to a company domain, so UDP does not use it any more; the revert still removes it.",
+        "DefaultAssociations": { "policyKey": "HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\System", "values": [ "DefaultAssociationsConfiguration" ], "fileName": "DefaultAssociations.xml" }
       },
       "browsers": {
         "firefox": {
@@ -137,7 +133,7 @@
           "integrity": { "method": "authenticode", "expectedSigner": "Mozilla Corporation" },
           "languageNotes": "Already in English: winget's Mozilla.Firefox package and the direct download (lang=en-US) are the en-US build.",
           "startMenuInternet": "Firefox*",
-          "exePaths": [ "%ProgramFiles%\\Mozilla Firefox\\firefox.exe", "%ProgramFiles(x86)%\\Mozilla Firefox\\firefox.exe" ],
+          "exePaths": [ "%ProgramFiles%\\Mozilla Firefox\\firefox.exe", "%ProgramFiles(x86)%\\Mozilla Firefox\\firefox.exe", "%LOCALAPPDATA%\\Mozilla Firefox\\firefox.exe" ],
           "policy": {
             "flavor": "firefox",
             "key": "HKLM:\\SOFTWARE\\Policies\\Mozilla\\Firefox",
@@ -171,7 +167,7 @@
             "docs": "https://chromeenterprise.google/policies/#ApplicationLocaleValue"
           },
           "startMenuInternet": "Google Chrome*",
-          "exePaths": [ "%ProgramFiles%\\Google\\Chrome\\Application\\chrome.exe", "%ProgramFiles(x86)%\\Google\\Chrome\\Application\\chrome.exe" ],
+          "exePaths": [ "%ProgramFiles%\\Google\\Chrome\\Application\\chrome.exe", "%ProgramFiles(x86)%\\Google\\Chrome\\Application\\chrome.exe", "%LOCALAPPDATA%\\Google\\Chrome\\Application\\chrome.exe" ],
           "policy": {
             "flavor": "chromium",
             "key": "HKLM:\\SOFTWARE\\Policies\\Google\\Chrome",
@@ -256,6 +252,7 @@
       },
       "exeName": "NVCleanstall.exe",
       "processName": "NVCleanstall",
+      "childProcessName": "setup",
       "uninstallDisplayName": "NVCleanstall*"
     },
     "autoruns": {

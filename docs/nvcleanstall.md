@@ -15,7 +15,9 @@ NVCleanstall downloads the official driver from NVIDIA and builds an installer w
 2. If winget is missing or fails:
    - UDP opens the official TechPowerUp download page.
    - You pick the installer you downloaded.
-   - UDP checks that it is Authenticode-signed by **TechPowerUp LLC** before running it.
+   - UDP copies it into its own folder and checks that it is Authenticode-signed by **TechPowerUp LLC** before running it.
+
+When you close NVCleanstall while NVIDIA's setup is still working, UDP waits for that too, with a button to go on earlier.
 
 ## Recommended choices
 

@@ -8,7 +8,7 @@ UDP installs another browser **before** Edge is removed, so you are never left w
 | Google Chrome | `Google.Chrome` | `dl.google.com` enterprise MSI, `msiexec /qn /norestart` | Google LLC |
 | Brave | `Brave.Brave` | GitHub `brave/brave-browser` latest `BraveBrowserStandaloneSilentSetup.exe` | Brave Software, Inc. |
 
-If the browser is already installed, the installation is skipped and only the options below are applied.
+If the browser is already installed, the installation is skipped and only the options below are applied. That also counts when it is installed for your account only, or in another folder. Test versions, such as Firefox Nightly, do not count. If the browser cannot be installed, the result says what winget and the browser's own setup answered.
 
 ## Privacy extensions through browser policies
 
@@ -51,7 +51,8 @@ Any policy under `HKLM\SOFTWARE\Policies` makes the browser say it is managed. I
 
 ### Existing policies are respected
 
-- **Before writing:** UDP reads the current `ExtensionSettings` value and adds only its own extension IDs. An extension that an existing policy already configures is left unchanged.
+- **Before writing:** UDP reads the current `ExtensionSettings` value and adds only its own extension IDs. An extension that an existing policy already configures is left unchanged, and the result names it.
+- **After writing:** UDP reads the value again, and only says that an extension was added when it is there.
 - **Recorded:** every ID UDP adds is written to `%ProgramData%\UDP\state.json`.
 
 ## Language: English, like UDP
@@ -67,22 +68,11 @@ UDP and its guides are in English, so the browser is too, whatever the language 
 With *Replace Edge with this browser on the taskbar* ticked (the default), UDP sets the **taskbar layout policy** built into Windows, the method [Microsoft documents for organisations](https://learn.microsoft.com/windows/configuration/taskbar/pinned-apps):
 
 - **What UDP writes:** the file `C:\ProgramData\UDP\TaskbarLayout.xml`, and the two values of the *Start Layout* policy in `HKLM\SOFTWARE\Policies\Microsoft\Windows\Explorer`: `StartLayoutFile` (path of the file) and `LockedStartLayout` (1).
-- **What the layout says:** `PinListPlacement="Replace"` removes Windows' default pins (Edge among them). File Explorer, the new browser (its Start menu shortcut) and the Microsoft Store are pinned in that order. Apps you pinned yourself stay where they are.
+- **What the layout says:** `PinListPlacement="Replace"` removes Windows' default pins (Edge among them). File Explorer, the new browser (its Start menu shortcut) and the Microsoft Store are pinned in that order. According to Microsoft, apps you pinned yourself stay where they are.
 - **You keep control:** every pin carries `PinGeneration="1"`, so you can unpin anything later and Windows does not put it back.
 - **When:** Windows applies the layout at your next sign-in, which is the restart at the end of UDP.
 - **Supported Windows versions:** Windows 11 24H2 from build 26100.4484 (KB5060829), 22H2/23H2 from build 22621/22631.5549 (KB5060826), and every later version. On older versions the option is unavailable, because Windows would put the pins back at every policy refresh.
 - **Existing policies:** if an administrator or another tool already set a taskbar layout, UDP leaves it alone.
-
-## Default apps: the new browser for every link and file type
-
-On a PC that is joined to a company domain, with *Make this browser the default for all its link and file types* ticked, UDP sets Windows' **default associations policy**, the method [Microsoft documents for organisations](https://learn.microsoft.com/windows/client-management/mdm/policy-csp-applicationdefaults):
-
-- **The types:** UDP reads every link and file type the browser registers with Windows (its `Capabilities` key): the rows *Settings > Default apps* shows for it, for example `http`, `https`, `.htm`, `.html`, `.pdf`, `.svg`, `.webp`, `.xht`, `.xhtml`.
-- **What UDP writes:** the file `C:\ProgramData\UDP\DefaultAssociations.xml`, and the policy value `DefaultAssociationsConfiguration` in `HKLM\SOFTWARE\Policies\Microsoft\Windows\System`.
-- **Applied once:** every association carries `Suggested="true"`. Windows applies it once per `Version`, at your next sign-in, instead of at every sign-in, so you can still choose other default apps later. Running UDP again with the same browser keeps the `Version`, so your later choices stay; choosing another browser increases it.
-- **Requirements:** a PC joined to a company domain, with Windows 11 22H2 or later (Pro, Enterprise or Education). Windows ignores the policy on every other PC, also on Windows Pro. There, and when the option is unticked, UDP opens *Settings > Default apps* at the end of the step and shows the two clicks needed.
-- **Never forged:** UDP never writes Windows' protected `UserChoice` settings itself.
-- **Existing policies:** if a default associations policy is already set by someone else, UDP leaves it alone and opens Settings instead.
 
 ## Revert
 
@@ -93,12 +83,13 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\UDP.ps1 -RevertBrowser
 ```
 
 The revert:
-- removes only the extension IDs listed in `state.json`
-- removes the `ApplicationLocaleValue` value UDP set for Chrome or Brave, and the keys UDP created for it if they are empty
+- removes only the extension IDs that UDP added
+- removes the `ApplicationLocaleValue` value UDP set for Chrome or Brave
 - removes the taskbar layout policy values UDP set, and its `TaskbarLayout.xml` (your current pins stay as they are)
-- removes the default associations policy value UDP set, and its `DefaultAssociations.xml` (your current default apps stay as they are)
-- deletes the `ExtensionSettings` value only if UDP created it and it is now empty
-- deletes the policy key only if UDP created it and nothing else is stored in it
+- removes the default associations policy that UDP 0.1.7 to 0.1.20 could set on PCs in a company domain, and its `DefaultAssociations.xml` (your current default apps stay as they are)
+- deletes a registry key only if UDP created it and nothing is left in it
+
+What somebody has changed since UDP set it is not UDP's any more: UDP leaves it as it is and names it. The same goes for something that Windows does not let go; UDP then remembers it, so you can try again. UDP only looks in the places where it sets policies itself, whatever `state.json` says. With *Dry run* ticked, or together with `-DryRun`, it only says what it would remove.
 
 Restart the browser afterwards. The extensions themselves stay installed but are no longer managed, so you can remove them normally.
 

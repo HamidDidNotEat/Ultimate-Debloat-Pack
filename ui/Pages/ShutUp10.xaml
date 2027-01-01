@@ -22,7 +22,7 @@
                            Text="Red and some yellow settings can turn off features you use (for example Windows Update options, OneDrive or the Microsoft Store). Stick to the recommended ones if you are unsure."/>
                 <TextBlock Text="How to undo" Style="{StaticResource SectionTitle}"/>
                 <TextBlock Style="{StaticResource Body}"
-                           Text="Open ShutUp10++ again and use 'Actions > Undo all changes', or use UDP's restore point."/>
+                           Text="Open ShutUp10++ again and use 'Actions > Undo all changes'. UDP's restore point puts these settings back too."/>
             </StackPanel>
         </Border>
 
@@ -47,6 +47,6 @@
         </Border>
 
         <TextBlock Style="{StaticResource Muted}" Margin="0,8,0,0"
-                   Text="Source: oo-software.com (freeware). The download must be signed by O&amp;O Software GmbH, otherwise the step is skipped."/>
+                   Text="Source: oo-software.com (freeware). The download must be signed by O&amp;O Software GmbH, otherwise UDP does not use it."/>
     </StackPanel>
 </ScrollViewer>

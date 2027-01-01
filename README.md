@@ -28,7 +28,7 @@
 Ultimate Debloat Pack (UDP) runs a set of well-known debloat and privacy tools for you, one after another, from their official sources. A wizard explains each tool in plain language, you tick what you want, and UDP does the rest, so the whole process feels like a single app.
 
 > [!WARNING]
-> UDP changes system settings, removes apps and can remove Microsoft Edge. It creates a restore point first, but some of these changes cannot be undone by UDP itself. **Use it at your own risk:** UDP and the authors of the tools it runs give no warranty.
+> UDP changes system settings, removes apps and can remove Microsoft Edge. It creates a restore point first and notes what is uninstalled, but not everything can be undone: some Store apps cannot come back, and a program that is put back starts without its old settings. **Use it at your own risk:** UDP and the authors of the tools it runs give no warranty.
 
 | Welcome | A tool page | During the run |
 |:---:|:---:|:---:|
@@ -42,12 +42,12 @@ Open **PowerShell** as a normal user and run:
 irm https://hamiddidnoteat.github.io/udp | iex
 ```
 
-UDP asks for administrator rights itself. **Keep this command:** opening UDP again is also how you put apps back, restore the PC or find the logs.
+UDP asks for administrator rights itself. If your account is not an administrator, see the [FAQ](#faq) first. **Keep this command:** opening UDP again is also how you put apps back, restore the PC or find the logs.
 
 The short command loads [`Get.ps1`](Get.ps1) from this repository, which:
 - downloads the [latest release](https://github.com/HamidDidNotEat/Ultimate-Debloat-Pack/releases/latest)
 - checks it against the `SHA256SUMS` file published with it
-- starts UDP from a new temporary folder, and deletes that folder when UDP closes
+- starts UDP as administrator from a new folder that only administrators can change, and deletes that folder when UDP closes
 
 Website: **https://hamiddidnoteat.github.io**
 
@@ -67,36 +67,37 @@ irm https://raw.githubusercontent.com/HamidDidNotEat/Ultimate-Debloat-Pack/main/
 ```powershell
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\UDP.ps1                         # wizard
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\UDP.ps1 -DryRun                 # preview only
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\UDP.ps1 -RevertBrowserPolicies  # undo extension policies
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\UDP.ps1 -RevertBrowserPolicies  # undo browser policies
 ```
 
 `-ExecutionPolicy Bypass` applies to that one process only; UDP never changes your system's execution policy.
 
 </details>
 
-**Requirements:** Windows 11, or Windows 10 for the tools that support it; Windows PowerShell 5.1 (built into Windows, PowerShell 7 is not needed); an internet connection; administrator rights. winget (App Installer) is recommended. Without it, UDP uses official direct downloads where they exist.
+**Requirements:** Windows 11, or Windows 10 (version 1809 or newer); Windows PowerShell 5.1 (built into Windows, PowerShell 7 is not needed); an internet connection; administrator rights. winget (App Installer) is recommended. Without it, UDP uses official direct downloads where they exist. UDP does not run on Windows Server, in Windows' S mode, or where Smart App Control or a company's rules restrict PowerShell.
 
 ## Features
 
 > [!NOTE]
 > **Two branches:** [`main`](https://github.com/HamidDidNotEat/Ultimate-Debloat-Pack/tree/main) is the [latest release](https://github.com/HamidDidNotEat/Ultimate-Debloat-Pack/releases/latest), the version the start command installs. [`pre-release`](https://github.com/HamidDidNotEat/Ultimate-Debloat-Pack/tree/pre-release) has the test versions of the next one, which may not be tested on a real PC yet.
 >
-> **You are looking at the test version 0.1.21-test4. It has not been tested on a real PC yet, so please use the latest release.**
+> **You are looking at the test version 0.1.21-test5. It has not been tested on a real PC yet, so please use the latest release.**
 
 - **One app, one flow.** Every tool gets a page explaining what it does, what it changes, the risks and how to undo it. You choose; UDP runs everything in the right order.
 - **Official sources only.** Nothing third-party is bundled. Every tool is downloaded at run time from the address in [`config/tools.json`](config/tools.json).
-- **Verified before it runs.** Digital signatures are checked against the expected publisher, and published SHA256 checksums are compared. A file that fails its check is deleted, downloaded once more, and never run if it fails again.
-- **Safety net first.** A System Restore point is created before any change. A failed step never crashes the run: UDP asks whether to try again, continue or stop.
+- **Verified before it runs.** Digital signatures are checked against the expected publisher. Tools without a signature are pinned to one exact file by its SHA256, which is part of UDP. A file that fails its check is deleted, downloaded once more, and never run if it fails again.
+- **Nobody else can change it.** UDP and the tools run from folders that only administrators can change, so another program cannot swap a file between the check and the start.
+- **Safety net first.** A System Restore point is created before any change. A failed step never ends the run: UDP asks whether to try again, continue or stop.
 - **Restore this PC** (from v0.1.20). One button on the first page puts Windows back to how it was before UDP. UDP also makes sure that Windows keeps enough room for the restore point, tells you if Windows has deleted it, and leads you through Windows' recovery menu when an update makes that the safer way. [More](docs/undo.md)
-- **Dry run.** See exactly what would happen, without changing anything.
+- **Dry run.** See what would happen, without changing anything. If you like it, one button does the same for real.
 - **Made for real connections.** Downloads that break off continue where they stopped, a silent server is not waited for forever, and you see the progress and can skip.
 - **Picks up where it stopped.** If Windows restarts in the middle of a run, UDP opens again after you sign in and offers to do the rest.
 - **One window at a time.** Silent tools run hidden with their output in UDP's log panel. Interactive tools come with step-by-step instructions that stay on screen next to the tool, and UDP continues by itself when you close it.
 - **Ready when you are.** While you work in one tool, the next ones are downloaded and checked in the background, then checked again right before they run.
-- **One restart.** The tools' own restart prompts are suppressed; you restart once at the end.
+- **One restart.** UDP asks you to restart once, at the end. If a tool offers a restart in its own window before that, choose later.
 - **One language.** UDP and every tool it opens are in English, whatever the language of Windows, so the guides match what you see.
 - **Put apps back** (from v0.1.20). UDP notes everything that gets uninstalled. If you miss an app later, start UDP again and it installs the app from its official source. [More](docs/put-apps-back.md)
-- **Before/after report.** UDP measures the PC when it starts and once more after the restart, then shows what changed: processes, RAM, services, startup entries, programs, apps, disk space and what restore points take of it. After later Windows updates, the first page names the apps that came or went since then.
+- **Before/after report.** UDP measures the PC when the run starts and once more after the restart, then shows what changed: processes, RAM, services, startup entries, programs, apps, disk space and what restore points take of it. A restart alone already frees RAM, so UDP only calls that an improvement when the PC was freshly started both times. After later Windows updates, the first page names the apps that came or went since then.
 - **Readable code.** Windows PowerShell 5.1 and WPF, no external modules, no obfuscation, tested in CI.
 
 ## What's included
@@ -134,19 +135,20 @@ More in [docs/order-of-operations.md](docs/order-of-operations.md).
 
 | Tool | Source | Check before running |
 |------|--------|----------------------|
-| Win11Debloat | GitHub release `Win11Debloat.zip` | SHA256 from the release's `SHA256SUMS` |
+| Win11Debloat | GitHub release, pinned to the one UDP was tested with | Pinned SHA256 |
 | O&O ShutUp10++ | `dl5.oo-software.com` (winget fallback) | Signed by **O&O Software GmbH** |
-| Bulk Crap Uninstaller | GitHub release (portable) or winget | SHA256 digest published by GitHub (BCU is not signed), or winget's hash |
+| Bulk Crap Uninstaller | GitHub release (portable), pinned like Win11Debloat, or winget | Pinned SHA256 (BCU is not signed), or winget's hash |
 | Firefox / Chrome / Brave | winget (official installer fallback) | winget's hash, or signed by **Mozilla Corporation** / **Google LLC** / **Brave Software, Inc.** |
 | UninstallEdge.ps1 | ave9858's gist, pinned to one revision | Pinned SHA256 |
 | NVCleanstall | winget (official page fallback) | winget's hash, or signed by **TechPowerUp LLC** |
 | Autoruns | `download.sysinternals.com` (winget fallback) | Signed by **Microsoft Corporation** |
 | Apps you put back | Microsoft Store and winget; Microsoft's own setup for Office | The Store's own check, winget's hash, or signed by **Microsoft Corporation** |
 
-- **Logs:** `%ProgramData%\UDP\logs\UDP_<date>_<time>.log`. The folder is hidden in Windows, so UDP has a button for it: *Open the logs folder*, at the bottom left. The logs also say how long UDP took to show its window, how long each tool took to open and stayed open, and how long each silent tool ran. Win11Debloat's own transcript goes to `%ProgramData%\UDP\logs\Win11Debloat`.
-- **Temporary files:** downloads go to `%TEMP%\UDP\work`, which is deleted at the end.
+- **What the checks cannot do.** The checksum of `UDP.zip` comes from the same place as the file. It finds a damaged download, but not a release that somebody else published in the name of this project. Releases from v0.1.21 on carry proof that GitHub built them from this repository: `gh attestation verify UDP.zip --repo HamidDidNotEat/Ultimate-Debloat-Pack`.
+- **Logs:** `%ProgramData%\UDP\logs\UDP_<date>_<time>.log`. The folder is hidden in Windows, so UDP has a button for it: *Open the logs folder*, at the bottom left. The logs also say how long UDP took to show its window, how long each tool took to open and stayed open, and how long each silent tool ran. Win11Debloat's own transcript goes to `%ProgramData%\UDP\logs\Win11Debloat`. Logs older than 90 days are deleted; the newest 30 always stay.
+- **Temporary files:** UDP itself runs from `%ProgramData%\UDP-run-<random>`, downloads go to `%ProgramData%\UDP\work`, and what the tools unpack goes to `%ProgramData%\UDP\temp`. All of it is deleted when UDP closes; `temp` stays until the next start if a setup still runs from it.
 - **Safe to run again** after a Windows feature update. Steps skip what is already done.
-- **`%ProgramData%\UDP\state.json`:** remembers what UDP can undo (the browser policies it set) and how far your last run got. Please do not delete it.
+- **`%ProgramData%\UDP\state.json`:** remembers what UDP can undo (the browser policies it set) and how far your last run got. Please do not delete it. `state.json.bak` is the version before it, in case it is damaged.
 - **`%ProgramData%\UDP\apps`:** the list of installed and uninstalled apps, for *Put apps back*. It stays on your PC.
 - **`%ProgramData%\UDP\ooshutup10.cfg`:** your settings file for ShutUp10++, if you chose one.
 
@@ -158,7 +160,7 @@ More in [docs/order-of-operations.md](docs/order-of-operations.md).
 | Win11Debloat | Run Win11Debloat again and restore its registry backup; for removed apps, welcome page > "Put apps back" |
 | ShutUp10++ | ShutUp10++ > Actions > Undo all changes |
 | Bulk Crap Uninstaller | Welcome page > "Put apps back", or use the restore point |
-| Browser policies (extensions, language, taskbar, default apps) | Welcome page > "Revert browser policies created by UDP", or `UDP.ps1 -RevertBrowserPolicies` |
+| Browser policies (extensions, language, taskbar) | Welcome page > "Revert browser policies created by UDP", or `UDP.ps1 -RevertBrowserPolicies` |
 | Edge | Welcome page > "Put apps back", or install it from [microsoft.com/edge](https://www.microsoft.com/edge) |
 | NVCleanstall | Install the standard driver from [nvidia.com](https://www.nvidia.com/drivers) |
 | Autoruns | Open Autoruns and tick the entry again |
@@ -166,6 +168,14 @@ More in [docs/order-of-operations.md](docs/order-of-operations.md).
 Full guide: [docs/undo.md](docs/undo.md).
 
 ## FAQ
+
+<details>
+<summary><b>My account is not an administrator. What happens then?</b></summary>
+
+Windows asks for the password of an administrator, and UDP then runs with *that* account. Settings and apps that belong to one person would be changed for the administrator, not for you. UDP notices this, says whose account it would clean up, and lets you stop.
+
+To clean up your own account: make it an administrator for the time of the run (*Settings > Accounts > Other users*, signed in as the administrator), sign out and in again, and start UDP.
+</details>
 
 <details>
 <summary><b>Why can't Edge be uninstalled normally outside the EEA?</b></summary>
@@ -176,7 +186,14 @@ Microsoft only lets you uninstall Edge in the European Economic Area, as part of
 <details>
 <summary><b>What is WebView2 and why is it kept?</b></summary>
 
-WebView2 is a separate copy of the Edge engine that other apps use to show web content: Teams, Outlook, Widgets, many game launchers and installers. Removing it breaks those apps. UDP's Edge step only uninstalls the Edge browser, leaves WebView2 and its updater alone, and checks afterwards that WebView2 is still there.
+WebView2 is a separate copy of the Edge engine that other apps use to show web content: Teams, Outlook, Widgets, many game launchers and installers. Removing it breaks those apps. UDP's Edge step only uninstalls the Edge browser, leaves WebView2 and its updater alone, and checks afterwards that WebView2 is still there. If it is not, UDP says so and how to get it back.
+</details>
+
+<details>
+<summary><b>What should I do before I remove Edge?</b></summary>
+
+- **Passwords and favourites:** export them in Edge, or let Edge sync them with your Microsoft account. They stay on the PC, but you cannot open them without Edge.
+- **PDF files:** on most PCs Edge opens them. Firefox, Chrome and Brave can do that too: the first time you open a PDF afterwards, Windows asks which program to use.
 </details>
 
 <details>
@@ -188,7 +205,7 @@ It can, after a major Windows feature update. Run UDP again: the Edge step skips
 <details>
 <summary><b>Why only one restart?</b></summary>
 
-Several tools change settings that only apply after a restart. Restarting after each tool would interrupt the run and could leave a half-finished state, so UDP suppresses the tools' own restart prompts and asks you once at the end.
+Several tools change settings that only apply after a restart. Restarting after each tool would interrupt the run, so UDP tells the tools that run by themselves not to restart and asks you once at the end. ShutUp10++ and a driver setup can offer a restart in their own window: choose later there. Should Windows restart in the middle anyway, UDP opens again after you sign in and offers to do the rest.
 </details>
 
 <details>
@@ -247,12 +264,12 @@ Your Windows language itself is not changed.
 <details>
 <summary><b>Can I use ShutUp10++ silently?</b></summary>
 
-Yes, with your own settings. O&O does not publish the file format, so UDP ships no settings file and invents no setting IDs. Run ShutUp10++ once in its window, set it up the way you like, use *File > Export settings*, and save the file as `config\ooshutup10.cfg`. The "Silent" option then becomes available.
+Yes, with your own settings. O&O does not publish the file format, so UDP ships no settings file and invents no setting IDs. Run ShutUp10++ once in its window, set it up the way you like, and use *File > Export settings*. Next time, tick *Apply my exported settings silently* on UDP's ShutUp10++ page and choose that file. UDP keeps a copy of it for the times after that.
 </details>
 
 ## Configuration
 
-[`config/tools.json`](config/tools.json) holds every external source: name, description, official URL, winget ID, expected signer, integrity method, license and homepage, plus the browser extension IDs. Updating a link only requires editing this file. The Edge removal script is pinned to one gist revision: change `url`, `revision`, `revisionDate` and `sha256` together.
+[`config/tools.json`](config/tools.json) holds every external source: name, description, official URL, winget ID, expected signer, integrity method, license and homepage, plus the browser extension IDs. Updating a link only requires editing this file. Three tools are pinned to one exact file, and their values belong together: `url`, `revision`, `revisionDate` and `sha256` for the Edge removal script; `tag`, `asset` and `sha256` for Win11Debloat and Bulk Crap Uninstaller. Each new version of them is tested before UDP uses it, so UDP can be some days behind.
 
 ## Development
 
@@ -262,11 +279,12 @@ Run-UDP.bat           double-click launcher
 Get.ps1               one-liner bootstrap (verifies the release zip)
 config/tools.json     every external source, ID, signer and checksum
 config/apps.json      the apps UDP can put back, and where they come from
-src/Core/             logging, downloads, integrity checks, winget, runner
+src/Start/Loader.ps1  first thing that runs as administrator: makes UDP's own folder and checks the files again
+src/Core/             start, logging, downloads, integrity checks, winget, runner
 src/Steps/            one file per tool, in execution order
-src/UI/Wizard.ps1     WPF wizard logic
+src/UI/               WPF wizard and windows
 ui/                   XAML window, pages, styles and logo
-tests/                self-tests, also run in CI on every push
+tests/                self-tests, also run in CI on every push and before every release
 docs/                 one page per tool, order of operations, putting apps back, undo guide
 ```
 
@@ -275,6 +293,7 @@ Run the self-tests (they change nothing):
 ```powershell
 powershell.exe -NoProfile -ExecutionPolicy Bypass -STA -File .\tests\Test-UDP.ps1 -Online
 powershell.exe -NoProfile -ExecutionPolicy Bypass -STA -File .\tests\Test-Failures.ps1
+powershell.exe -NoProfile -ExecutionPolicy Bypass -STA -File .\tests\Test-Safety.ps1
 ```
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for the coding rules, how to update a tool source and how releases are made.
@@ -300,6 +319,7 @@ Planned for the next `v0.1.x` releases:
 - [x] The next tools are prepared in the background while you work in the current one (v0.1.19)
 - [x] Put apps back, restoring the PC from UDP, instructions that stay on screen, downloads that survive a bad connection, and continuing a run after a restart (v0.1.20)
 - [ ] Every app Win11Debloat can remove in *Put apps back*, what Windows updates changed, and restore points in the report (v0.1.21, written, not tested on a real PC yet)
+- [ ] A safer start, tools pinned by their checksum, and results that only say what UDP has checked (v0.1.21, written, not tested on a real PC yet)
 
 See the [CHANGELOG](CHANGELOG.md) for what each release changed.
 

@@ -33,14 +33,16 @@
                 <TextBlock Style="{StaticResource Body}"
                            Text="Microsoft does not support removing Edge outside the EEA. Edge may come back after a major Windows feature update. Just run UDP again: the step skips itself when Edge is not installed."/>
                 <TextBlock Style="{StaticResource Body}"
+                           Text="On most PCs, Edge also opens PDF files. Firefox, Chrome and Brave can do that too: the first time you open a PDF afterwards, Windows asks which program to use. Do you have passwords or favourites in Edge? Export them there first, or let Edge sync them with your Microsoft account: without Edge you cannot open them any more."/>
+                <TextBlock Style="{StaticResource Body}"
                            Text="A few Windows links (some search results, widgets and help links) only open in Edge. Without Edge, Windows says it needs an app to open them. Win11Debloat's recommended settings already turn off Bing results in search and widgets."/>
                 <TextBlock Style="{StaticResource Body}"
                            Text="Your antivirus may warn about dllhost.exe in C:\Windows\SystemTemp: that is the script's temporary copy of cmd.exe. If it is blocked, the step is marked as failed and the run continues."/>
                 <TextBlock Style="{StaticResource Body}"
-                           Text="This step runs after the browser step, so another browser is already installed when Edge is removed."/>
+                           Text="This step runs after the browser step. If there is no other browser on this PC then, UDP asks you before it removes Edge."/>
                 <TextBlock Text="How to undo" Style="{StaticResource SectionTitle}"/>
                 <TextBlock Style="{StaticResource Body}"
-                           Text="Click &quot;Put apps back&quot; on UDP's first page, install Edge from microsoft.com/edge, or use UDP's restore point."/>
+                           Text="Click &quot;Put apps back&quot; on UDP's first page, or install Edge from microsoft.com/edge. UDP's restore point can bring it back too, together with everything else."/>
             </StackPanel>
         </Border>
 

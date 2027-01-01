@@ -41,7 +41,7 @@ The sources and IDs are in [`config/apps.json`](../config/apps.json).
 
 ## Good to know
 
-- **UDP looks itself whether an app is back.** If winget reports success but Windows does not list the app, UDP says so and keeps it on the list.
+- **UDP looks itself whether an app is back.** If winget reports success but Windows does not list the app, UDP says so and keeps it on the list. If Windows does not say, UDP says that too.
 - **Back, but switched off?** Tools such as ShutUp10++ can switch an app off with a Windows setting, for example OneDrive or the widgets. UDP then tells you, because installing the app again does not change that setting.
 - **The widgets** on the taskbar are three packages. UDP shows them as one line and brings all three back.
 - An app comes back like new. Its settings, and files that were only kept inside it, are not restored.

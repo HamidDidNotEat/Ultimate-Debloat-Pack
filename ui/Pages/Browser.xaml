@@ -4,7 +4,7 @@
     <StackPanel Margin="28,22,28,18">
         <TextBlock Text="Alternative browser" Style="{StaticResource PageTitle}"/>
         <TextBlock Style="{StaticResource PageSubtitle}"
-                   Text="Installs another browser before Edge is removed, so you are never left without one."/>
+                   Text="Installs another browser. This step comes before Edge is removed, so you are not left without one."/>
 
         <CheckBox x:Name="EnableCheck" Style="{StaticResource EnableToggle}" IsChecked="True" Content="Install an alternative browser"/>
         <TextBlock x:Name="UnavailableNote" Style="{StaticResource Muted}" Visibility="Collapsed"/>
@@ -26,19 +26,17 @@
         <CheckBox x:Name="TaskbarCheck" IsChecked="True" Content="Replace Edge with this browser on the taskbar"/>
         <TextBlock x:Name="TaskbarNote" Style="{StaticResource Muted}" Margin="22,0,0,4"/>
 
-        <TextBlock Text="Default apps" Style="{StaticResource SectionTitle}"/>
-        <CheckBox x:Name="DefaultsCheck" IsChecked="True" Content="Make this browser the default for all its link and file types"/>
+        <TextBlock Text="Default browser" Style="{StaticResource SectionTitle}"/>
+        <CheckBox x:Name="DefaultsCheck" IsChecked="True" Content="Help me make this browser my default browser"/>
         <TextBlock x:Name="DefaultsNote" Style="{StaticResource Muted}" Margin="22,0,0,4"/>
 
         <Border x:Name="PolicyWarning" Style="{StaticResource WarningBox}">
             <StackPanel>
-                <TextBlock Text="Please read: how these options work" Style="{StaticResource Body}" FontWeight="SemiBold"/>
+                <TextBlock Text="Please read: how the taskbar is changed" Style="{StaticResource Body}" FontWeight="SemiBold"/>
                 <TextBlock Style="{StaticResource Body}"
-                           Text="Windows does not let programs change your taskbar or your default apps directly. UDP therefore uses policies built into Windows, the ones companies use: the taskbar layout policy and, only on PCs joined to a company domain, the default associations policy. Each has a small file in C:\ProgramData\UDP."/>
-                <TextBlock Style="{StaticResource Body}"
-                           Text="Windows applies them once, at your next sign-in (after the restart at the end). Afterwards you can still unpin or move anything and choose other default apps in Settings: Windows does not change them back. Windows may mention that some settings are managed by your organization."/>
+                           Text="Windows does not let programs change your taskbar directly. UDP therefore uses a policy built into Windows, the one companies use: the taskbar layout policy. Windows applies it once, at your next sign-in. Afterwards you can still unpin or move anything: Windows does not change it back. Windows may mention that some settings are managed by your organization."/>
                 <TextBlock Style="{StaticResource Body}" Margin="0"
-                           Text="To remove these policies, use 'Revert browser policies created by UDP' on the welcome page. Your current pins and default apps then stay as they are."/>
+                           Text="To remove this policy, use 'Revert browser policies created by UDP' on the welcome page. Your pins then stay as they are at that moment."/>
             </StackPanel>
         </Border>
 
@@ -51,7 +49,7 @@
                            Text="Language: Firefox is installed in English. Chrome and Brave get English as their recommended language (policy ApplicationLocaleValue): they open in English, and you can still choose another language in their settings."/>
                 <TextBlock Text="Default browser" Style="{StaticResource SectionTitle}"/>
                 <TextBlock Style="{StaticResource Body}"
-                           Text="UDP never forges the protected settings where Windows stores your default apps. On PCs joined to a company domain it can use the default associations policy (the box above). Windows ignores that policy everywhere else, so there UDP opens Settings > Default apps at the end of this step and shows you the two clicks needed."/>
+                           Text="UDP never forges the protected settings where Windows stores your default apps. With the box above ticked, it opens Settings > Default apps at the end of this step and shows you what to click."/>
                 <TextBlock Text="How to undo" Style="{StaticResource SectionTitle}"/>
                 <TextBlock Style="{StaticResource Body}"
                            Text="Uninstall the browser from Settings > Apps. Remove the extension and language policies with 'Revert browser policies created by UDP' on the welcome page, or run: UDP.ps1 -RevertBrowserPolicies. Only the entries UDP added are removed."/>

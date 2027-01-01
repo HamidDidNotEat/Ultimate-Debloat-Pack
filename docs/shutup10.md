@@ -3,7 +3,7 @@
 - **Author:** O&O Software GmbH
 - **Source:** <https://www.oo-software.com/en/shutup10> (freeware)
 - **How UDP gets it:**
-  - First choice: the vendor's direct download `https://dl5.oo-software.com/files/ooshutup10/OOSU10.exe`. It must be Authenticode-signed by **O&O Software GmbH**. A copy that is not is deleted and downloaded once more, then winget is tried; it is never run.
+  - First choice: the vendor's direct download `https://dl5.oo-software.com/files/ooshutup10/OOSU10.exe`. It must be Authenticode-signed by **O&O Software GmbH**. A copy that is not is deleted and downloaded once more, then winget is tried; it is never run. If that does not work either, the step fails and offers *Try again*.
   - Fallback: winget package `OO-Software.ShutUp10`, uninstalled again at the end.
   - It is portable, so the direct download leaves nothing installed. Set `preferredSource` to `"winget"` in `config/tools.json` to try winget first.
 

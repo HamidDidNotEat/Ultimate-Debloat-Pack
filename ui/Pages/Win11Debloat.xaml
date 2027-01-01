@@ -26,10 +26,10 @@
                            Text="Its 'Default Mode' button starts from the same recommended choices, and you can change anything before clicking 'Apply Changes'. Untick its 'Create a system restore point' option (UDP has already made one) and leave Microsoft Edge to UDP's Edge removal step."/>
                 <TextBlock Text="Risks" Style="{StaticResource SectionTitle}"/>
                 <TextBlock Style="{StaticResource Body}"
-                           Text="A removed app is gone until you put it back. Some tweaks hide features you might use (widgets, Copilot). Explorer may restart, so the screen can flicker."/>
+                           Text="A removed app is gone until you put it back. A few are no longer offered by the Microsoft Store and cannot come back: UDP marks those and does not tick them. Some tweaks hide features you might use (widgets, Copilot). Explorer may restart, so the screen can flicker."/>
                 <TextBlock Text="How to undo" Style="{StaticResource SectionTitle}"/>
                 <TextBlock Style="{StaticResource Body}"
-                           Text="Win11Debloat saves a registry backup before it changes anything and can restore it from its own window (run Win11Debloat again). Removed apps come back with &quot;Put apps back&quot; on UDP's first page. The restore point UDP creates first undoes everything at once."/>
+                           Text="Win11Debloat saves a registry backup before it changes anything and can restore it from its own window (run Win11Debloat again). Removed apps come back with &quot;Put apps back&quot; on UDP's first page. The restore point UDP creates first puts all of Windows' settings back at once, but it does not always bring Store apps back."/>
             </StackPanel>
         </Border>
 
@@ -39,6 +39,6 @@
         </Border>
 
         <TextBlock Style="{StaticResource Muted}" Margin="0,8,0,0"
-                   Text="Source: github.com/Raphire/Win11Debloat (MIT license). The latest release is downloaded when the run reaches this step and checked against the SHA256SUMS file published with it."/>
+                   Text="Source: github.com/Raphire/Win11Debloat (MIT license). When the run reaches this step, UDP downloads the release it was tested with and checks it against a SHA256 it knows."/>
     </StackPanel>
 </ScrollViewer>

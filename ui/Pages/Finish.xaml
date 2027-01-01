@@ -9,16 +9,22 @@
             <StackPanel x:Name="ResultsPanel"/>
         </Border>
 
-        <Border x:Name="RestoreLostBox" Style="{StaticResource WarningBox}" Visibility="Collapsed">
-            <TextBlock x:Name="RestoreLostText" Style="{StaticResource Body}" Margin="0"/>
+        <Border x:Name="FinishWarningBox" Style="{StaticResource WarningBox}" Visibility="Collapsed">
+            <TextBlock x:Name="FinishWarningText" Style="{StaticResource Body}" Margin="0"/>
+        </Border>
+
+        <Border x:Name="RealRunPanel" Style="{StaticResource InfoBox}" Visibility="Collapsed">
+            <StackPanel>
+                <TextBlock Style="{StaticResource Body}" Text="That was only a try. If you like what you have seen, UDP can do the same for real. You see the summary once more first."/>
+                <Button x:Name="RealRunButton" Content="Do it for real..." Style="{StaticResource PrimaryButton}" HorizontalAlignment="Left" Margin="0,2,0,2"/>
+            </StackPanel>
         </Border>
 
         <Border x:Name="RebootPanel" Style="{StaticResource InfoBox}">
             <StackPanel>
                 <TextBlock Style="{StaticResource Body}"
-                           Text="Restart Windows once to apply everything. UDP suppressed the restart prompts of the individual tools so that this is the only restart."/>
-                <TextBlock x:Name="ReportNote" Style="{StaticResource Body}" Visibility="Collapsed"
-                           Text="After the restart, sign in and wait a couple of minutes: UDP opens once by itself, waits until Windows has settled, and shows what changed."/>
+                           Text="Restart Windows once to apply everything. That is usually enough; a Windows update or an app you put back can ask for another restart later."/>
+                <TextBlock x:Name="ReportNote" Style="{StaticResource Body}" Visibility="Collapsed"/>
                 <StackPanel Orientation="Horizontal" Margin="0,6,0,2">
                     <Button x:Name="RebootNowButton" Content="Restart now" Style="{StaticResource PrimaryButton}" Margin="0"/>
                     <Button x:Name="RebootLaterButton" Content="Restart later" Style="{StaticResource SecondaryButton}"/>

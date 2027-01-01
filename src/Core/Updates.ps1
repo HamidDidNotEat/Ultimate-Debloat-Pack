@@ -3,7 +3,7 @@
 
 function Get-UdpReviewPath {
     $user = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value
-    return (Join-Path $env:ProgramData "UDP\apps\report-$user.json")
+    return (Join-Path (Get-UdpDataFolder) "apps\report-$user.json")
 }
 
 function Get-UdpWindowsBuild {

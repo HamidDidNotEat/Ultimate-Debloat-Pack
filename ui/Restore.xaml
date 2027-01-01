@@ -81,7 +81,7 @@
                         <TextBlock Style="{StaticResource Body}" Margin="0,0,0,1" Text="- Win11Debloat's settings: run its step again in its own window, open its menu and restore the backup it made."/>
                         <TextBlock Style="{StaticResource Body}" Margin="0,0,0,1" Text="- ShutUp10++'s settings: run its step again and use &quot;Actions > Undo all changes&quot;."/>
                         <TextBlock Style="{StaticResource Body}" Margin="0,0,0,1" Text="- Something no longer starts with Windows: run the Autoruns step again and tick it."/>
-                        <TextBlock Style="{StaticResource Body}" Margin="0" Text="- The browser's extensions and the taskbar: &quot;Revert browser policies&quot; at the bottom of UDP's first page."/>
+                        <TextBlock Style="{StaticResource Body}" Margin="0" Text="- The browser's extensions and language, and the taskbar's layout: &quot;Revert browser policies&quot; near the end of UDP's first page. Your current pins stay as they are."/>
                     </StackPanel>
                 </Border>
             </StackPanel>

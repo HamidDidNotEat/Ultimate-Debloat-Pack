@@ -1,0 +1,8 @@
+# The workflows use actions pinned to one commit. Once a month Dependabot proposes their new versions.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    target-branch: pre-release
+    schedule:
+      interval: monthly

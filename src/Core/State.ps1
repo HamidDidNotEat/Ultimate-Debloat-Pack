@@ -1,24 +1,15 @@
-# %ProgramData%\UDP\state.json remembers what UDP changed that it can undo later: browser extension
-# policies and the Windows policies UDP sets (taskbar layout, default apps). Only entries listed
-# here are ever removed by a revert.
+# %ProgramData%\UDP\state.json remembers what UDP has to do or undo later:
+# - browserPolicies, systemPolicies: the policies UDP has set. Only what is listed here is ever removed by
+#   a revert, and only in the places UDP itself uses (Remove-UdpBrowserPolicies);
+# - cleanup: tools that UDP installed for one run only and has not removed yet;
+# - lastRun: the last run and how far it got (RunRecord.ps1).
 
 function Get-UdpStatePath {
-    return (Join-Path $env:ProgramData 'UDP\state.json')
+    return (Join-Path (Get-UdpDataFolder) 'state.json')
 }
 
 function Get-UdpState {
-    $path = Get-UdpStatePath
-    $state = $null
-    if (Test-Path -LiteralPath $path) {
-        # Outside the "try" below on purpose: a file that is only locked must never be taken for an
-        # empty one, because saving would then wipe what UDP needs to undo its policies.
-        $text = Invoke-UdpFileRetry { [System.IO.File]::ReadAllText($path, [System.Text.Encoding]::UTF8) }
-        try { $state = $text | ConvertFrom-Json }
-        catch {
-            Copy-Item -LiteralPath $path -Destination "$path.damaged" -Force -ErrorAction SilentlyContinue
-            Write-UdpLog "state.json is damaged and will be recreated (a copy is kept as state.json.damaged): $($_.Exception.Message)" -Level Warning
-        }
-    }
+    $state = Read-UdpJsonFile -Path (Get-UdpStatePath) -Valid { param($Content) [bool]$Content.version }
 
     $policies = @()
     if ($state -and $state.browserPolicies) {
@@ -31,6 +22,7 @@ function Get-UdpState {
                 ExtensionIds = @($entry.extensionIds | ForEach-Object { [string]$_ })
                 CreatedValue = [bool]$entry.createdValue
                 CreatedKey   = [bool]$entry.createdKey
+                CreatedKeys  = @($entry.createdKeys | Where-Object { $_ } | ForEach-Object { [string]$_ })
             }
         }
     }
@@ -48,16 +40,20 @@ function Get-UdpState {
             }
         }
     }
+    $cleanup = @()
+    if ($state -and $state.cleanup) {
+        foreach ($entry in @($state.cleanup)) { $cleanup += @{ Id = [string]$entry.id; Name = [string]$entry.name; Entry = [string]$entry.entry } }
+    }
     $lastRun = $null
     if ($state -and $state.lastRun) { $lastRun = $state.lastRun }
-    return @{ BrowserPolicies = $policies; SystemPolicies = $system; LastRun = $lastRun }
+    return @{ BrowserPolicies = $policies; SystemPolicies = $system; Cleanup = $cleanup; LastRun = $lastRun }
 }
 
 function Save-UdpState {
     param([Parameter(Mandatory)][hashtable]$State)
 
     $policies = @()
-    foreach ($entry in $State.BrowserPolicies) {
+    foreach ($entry in @($State.BrowserPolicies | Where-Object { $_ })) {
         $policies += [ordered]@{
             browser      = $entry.Browser
             key          = $entry.Key
@@ -66,6 +62,7 @@ function Save-UdpState {
             extensionIds = @($entry.ExtensionIds)
             createdValue = $entry.CreatedValue
             createdKey   = $entry.CreatedKey
+            createdKeys  = @($entry.CreatedKeys | Where-Object { $_ })
         }
     }
     $system = @()
@@ -80,11 +77,14 @@ function Save-UdpState {
             browser     = $entry.Browser
         }
     }
+    $cleanup = @()
+    foreach ($entry in @($State.Cleanup | Where-Object { $_ })) { $cleanup += [ordered]@{ id = $entry.Id; name = $entry.Name; entry = $entry.Entry } }
     $document = [ordered]@{
         version         = 1
         updated         = (Get-Date).ToString('s')
         browserPolicies = @($policies)
         systemPolicies  = @($system)
+        cleanup         = @($cleanup)
         lastRun         = $State.LastRun
     }
     Write-UdpFileSafely -Path (Get-UdpStatePath) -Text (ConvertTo-Json -InputObject $document -Depth 8)

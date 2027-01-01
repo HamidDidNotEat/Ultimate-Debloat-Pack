@@ -26,6 +26,8 @@ function Start-UdpRunRecord {
 
     $Context.RunRecord = [ordered]@{
         date          = (Get-Date).ToString('s')
+        # Of a continued run: when its first part began to change this PC.
+        started       = (Get-Date).ToString('s')
         version       = $Context.Config.project.version
         logFile       = $Context.LogFile
         finished      = $false
@@ -35,7 +37,11 @@ function Start-UdpRunRecord {
         after         = $null
         reportPending = $false
         reportFile    = $null
+        # The restore point from before the first change. A continued run keeps the one it began with.
+        restorePoint  = $null
     }
+    if ($Earlier) { $Context.RunRecord.started = [string](@($Earlier.started, $Earlier.date, $Context.RunRecord.started | Where-Object { $_ })[0]) }
+    if ($Earlier -and $Earlier.restorePoint) { $Context.RunRecord.restorePoint = [string]$Earlier.restorePoint }
     Save-UdpRunRecord -Context $Context
 }
 
@@ -66,14 +72,19 @@ function Complete-UdpRunRecord {
     Save-UdpRunRecord -Context $Context
 }
 
-# The steps of a run that were cut off or never started, in run order; with -Failed also the ones
-# that failed. None for runs of UDP 0.1.19 and older, which did not record what was chosen.
+# The steps of a run that were cut off or never started, in run order. None for runs of UDP 0.1.19 and
+# older, which did not record what was chosen.
 function Get-UdpRemainingSteps {
-    param($LastRun, [switch]$Failed)
+    param($LastRun)
     if (-not $LastRun -or -not $LastRun.selection) { return @() }
-    $wanted = @('NotRun', 'Running')
-    if ($Failed) { $wanted += 'Failed' }
-    return @($LastRun.results | Where-Object { $_.id -and $_.id -ne 'restorepoint' -and $wanted -contains $_.status })
+    return @($LastRun.results | Where-Object { $_.id -and $_.id -ne 'restorepoint' -and $_.status -in 'NotRun', 'Running' })
+}
+
+# The tools that were open on screen when the run was cut off. Only the person knows whether they were done.
+function Get-UdpOpenedSteps {
+    param($LastRun)
+    if (-not $LastRun -or -not $LastRun.selection) { return @() }
+    return @($LastRun.results | Where-Object { $_.id -and $_.status -eq 'Opened' })
 }
 
 # True when a run was cut off (by a restart, for example) while there were still steps to do. A run
@@ -98,7 +109,18 @@ function Test-UdpRestorePointMade {
     return (@($LastRun.results | Where-Object { $_.id -eq 'restorepoint' -and $_.status -eq 'Success' }).Count -gt 0)
 }
 
-# Notes in the record that the report is done or was closed early, so nothing waits for it any more.
+# The person does not want to continue the run that was cut off: it is not offered again. What its first part
+# has changed is still worth a report.
+function Set-UdpRunDeclined {
+    $state = Get-UdpState
+    if (-not $state.LastRun) { return }
+    $state.LastRun.finished = $true
+    $done = @($state.LastRun.results | Where-Object { $_.id -ne 'restorepoint' -and $_.status -in 'Success', 'Partial', 'Failed', 'Opened' }).Count
+    $state.LastRun.reportPending = [bool]($state.LastRun.selection.Report -and $state.LastRun.before -and $done -gt 0)
+    Save-UdpState -State $state
+}
+
+# Notes in the record that the report is done, so nothing waits for it any more.
 function Set-UdpReportDone {
     param($After, [string]$File)
     $state = Get-UdpState

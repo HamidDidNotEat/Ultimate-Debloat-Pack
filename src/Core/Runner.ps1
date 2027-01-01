@@ -1,4 +1,4 @@
-# Runs the selected steps one after another in a background runspace, so the window stays
+# Runs the selected steps one after another on a background thread, so the window stays
 # responsive. The runner and the window share one synchronized hashtable ($Context.Sync):
 # - LogQueue / Progress / CurrentStep / StepStates: read by a DispatcherTimer in the window.
 # - Request / Response / ResponseEvent: the runner asks a question and waits for the click.
@@ -27,14 +27,16 @@ function New-UdpButton {
 function New-UdpSync {
     return [hashtable]::Synchronized(@{
             LogQueue      = New-Object 'System.Collections.Concurrent.ConcurrentQueue[object]'
-            LogLock       = New-Object object
             Progress      = 0
             CurrentStep   = ''
             StepStates    = [hashtable]::Synchronized(@{})
             Request       = $null
             Response      = $null
             ResponseEvent = New-Object System.Threading.AutoResetEvent($false)
+            # Aborted: no further step ("Stop here", or you are closing UDP). StopNow: not even the end of
+            # the current one, so a hidden program is ended too.
             Aborted       = $false
+            StopNow       = $false
             Finished      = $false
             Results       = $null
             FatalError    = $null
@@ -49,14 +51,25 @@ function New-UdpSync {
             # their window takes, so the tool can be moved out from under it (src\UI\GuideWindow.ps1).
             Guide           = $null
             GuideArea       = $null
+            GuideScale      = 1
             # Windows deleted the restore point before the run was over.
             RestoreLost     = $false
+            # The only restore point of this run is from its middle.
+            RestoreLate     = $false
+            # UDP comes back by itself after a restart. Not when Windows did not let it make its task.
+            RestartReady    = $true
+            # The before/after report opens after the next restart.
+            ReportScheduled = $false
+            # Tools that UDP installed for this run only and could not remove again.
+            LeftTools       = @()
             # Set by the first look at the PC: the restore points it has ($null when Windows does not
             # say) and, after a restore, whether that worked (RestorePoint.ps1).
             RestorePoints   = $null
             RestoreOutcome  = $null
-            # Also from that look: Windows is installing updates, or one waits for a restart.
+            # Also from that look: Windows is installing updates, or one waits for a restart. And since when
+            # Windows is on, because a before/after report can only be made after a restart.
             WindowsUpdate   = ''
+            LastBoot        = $null
             # What Windows' updates since the last run have changed, as text (Updates.ps1).
             UpdateReview    = ''
             # The names behind Uninstalled, as "Put apps back" shows them: one that is there more than
@@ -64,6 +77,16 @@ function New-UdpSync {
             UninstalledNames = @()
             EmptyApps        = @()
         })
+}
+
+# Puts everything that belongs to one run back to its beginning, for a second run in the same window. The
+# rest (the log, what was found out about this PC) stays.
+function Reset-UdpSync {
+    param([Parameter(Mandatory)][hashtable]$Sync)
+    $new = New-UdpSync
+    foreach ($key in @($new.Keys)) {
+        if ($key -notin 'LogQueue', 'RestorePoints', 'RestoreOutcome', 'WindowsUpdate', 'LastBoot', 'UpdateReview', 'LookingAtApps') { $Sync[$key] = $new[$key] }
+    }
 }
 
 # Shows a page in the window (briefing, failure question, confirmation, file picker) and blocks
@@ -118,10 +141,16 @@ function Request-UdpDecision {
     $moved = $false
     $watch = [System.Diagnostics.Stopwatch]::StartNew()
     while (-not $sync.ResponseEvent.WaitOne(1000)) {
+        # The window is gone, and nobody can answer any more.
+        if ($sync.StopNow) { $sync.Response = 'abort'; break }
         # The window that has just been opened for this may lie under the instructions.
-        if ($Beside -and -not $moved -and $watch.Elapsed.TotalSeconds -lt 30) { $moved = Move-UdpFrontWindowBeside -Area $sync.GuideArea }
+        if ($Beside -and -not $moved -and $watch.Elapsed.TotalSeconds -lt 30) { $moved = Move-UdpFrontWindowBeside -Area $sync.GuideArea -Scale $sync.GuideScale }
         if (-not $Until) { continue }
-        try { $done = [bool](& $Until) } catch { $Until = $null }
+        try { $done = [bool](& $Until) }
+        catch {
+            Write-UdpLog "UDP cannot tell by itself when this is done, so it waits for the button: $($_.Exception.Message)" -Level Detail
+            $Until = $null
+        }
         if ($done) { break }
     }
     $answer = 'done'
@@ -148,33 +177,61 @@ function Set-UdpStepState {
     }
 }
 
-# Actions to run once all steps are done (for example: uninstall a tool installed for this run only).
-$script:UdpCleanupActions = New-Object System.Collections.ArrayList
-
+# Notes a tool that UDP installs with winget for this run only. It is kept in state.json until it is gone,
+# so a run that is cut off does not leave it behind. $Entry: how it looks in Windows' list of programs; it is
+# none of yours, so it does not belong on the list of uninstalled apps either (Select-UdpCountedApps).
 function Register-UdpCleanup {
-    param(
-        [Parameter(Mandatory)][string]$Description,
-        [Parameter(Mandatory)][scriptblock]$Action,
-        [hashtable]$Data = @{}
-    )
-    [void]$script:UdpCleanupActions.Add([pscustomobject]@{ Description = $Description; Action = $Action; Data = $Data })
+    param([Parameter(Mandatory)][hashtable]$Context, [Parameter(Mandatory)][string]$Id, [Parameter(Mandatory)][string]$Name, [Parameter(Mandatory)][string]$Entry)
+    if ($null -ne $Context.OwnTools) { [void]$Context.OwnTools.Add($Entry) }
+    $state = Get-UdpState
+    $state.Cleanup = @($state.Cleanup | Where-Object { $_.Id -ne $Id }) + @{ Id = $Id; Name = $Name; Entry = $Entry }
+    Save-UdpState -State $state
 }
 
+function Unregister-UdpCleanup {
+    param([Parameter(Mandatory)][string]$Id)
+    $state = Get-UdpState
+    if (@($state.Cleanup | Where-Object { $_.Id -eq $Id }).Count -eq 0) { return }
+    $state.Cleanup = @($state.Cleanup | Where-Object { $_.Id -ne $Id })
+    Save-UdpState -State $state
+}
+
+# Uninstalls those tools, also the ones an earlier run has left. Returns the names of tools that are still
+# there; the next run tries again. Only tools that UDP does install for one run, whatever state.json says.
+function Remove-UdpRunTools {
+    param([Parameter(Mandatory)][hashtable]$Context)
+    if ($Context.DryRun) { return }
+    $known = @('shutup10', 'bcu', 'autoruns' | ForEach-Object { [string]$Context.Config.tools.$_.winget })
+    foreach ($tool in @((Get-UdpState).Cleanup)) {
+        if ($known -notcontains $tool.Id) {
+            Write-UdpLog "state.json says that $($tool.Id) was installed for a run of UDP only. UDP never does that, so it stays." -Level Warning
+            Unregister-UdpCleanup -Id $tool.Id
+            continue
+        }
+        Write-UdpLog "Cleanup: uninstalling $($tool.Name), which was installed for a run of UDP only" -Level Info
+        if ($null -ne $Context.OwnTools -and $Context.OwnTools -notcontains $tool.Entry) { [void]$Context.OwnTools.Add($tool.Entry) }
+        $gone = $false
+        try { $gone = (Uninstall-UdpWingetPackage -Context $Context -Id $tool.Id) -or (Get-UdpWingetPackageState -Id $tool.Id) -eq 'Missing' }
+        catch { Write-UdpLog "Cleanup failed: $($_.Exception.Message)" -Level Warning }
+        if ($gone) { Unregister-UdpCleanup -Id $tool.Id }
+        else {
+            Write-UdpLog "$($tool.Name) could not be uninstalled. UDP tries again at the end of its next run." -Level Warning
+            $tool.Name
+        }
+    }
+}
+
+# Once all steps are done: those tools go, and UDP's work folder is emptied.
 function Invoke-UdpCleanup {
     param([Parameter(Mandatory)][hashtable]$Context)
-
-    for ($i = $script:UdpCleanupActions.Count - 1; $i -ge 0; $i--) {
-        $item = $script:UdpCleanupActions[$i]
-        Write-UdpLog "Cleanup: $($item.Description)" -Level Info
-        try { & $item.Action $Context $item.Data }
-        catch { Write-UdpLog "Cleanup failed: $($_.Exception.Message)" -Level Warning }
-    }
-    $script:UdpCleanupActions.Clear()
-
+    $left = @()
+    try { $left = @(Remove-UdpRunTools -Context $Context) }
+    catch { Write-UdpLog "Cleanup failed: $($_.Exception.Message)" -Level Warning }
     if (Test-Path -LiteralPath $Context.WorkDir) {
-        Write-UdpLog "Removing the temporary folder $($Context.WorkDir)" -Level Info
+        Write-UdpLog "Emptying UDP's work folder $($Context.WorkDir)" -Level Info
         Remove-Item -LiteralPath $Context.WorkDir -Recurse -Force -ErrorAction SilentlyContinue
     }
+    return $left
 }
 
 # The ordered list of steps that will run for this selection (enabled and available on this PC).
@@ -238,6 +295,7 @@ function Invoke-UdpStep {
         $result = New-UdpStepResult -Status Skipped -Message $_.Exception.Message
     }
     catch {
+        # Also a file that did not pass its safety check: nothing of it was run, and the step was not done.
         $result = New-UdpStepResult -Status Failed -Message $_.Exception.Message
         Write-UdpLog ($_ | Out-String).Trim() -Level Error
     }
@@ -298,14 +356,8 @@ function Invoke-UdpRun {
             catch { Write-UdpLog "Could not measure this PC: $($_.Exception.Message)" -Level Warning }
         }
 
-        # Remember the run and have UDP come back after a restart, whoever asks for that restart: at
-        # the end for the report, in the middle to continue with the steps that are left.
+        # Remember the run, so it can be continued if it is cut off.
         Start-UdpRunRecord -Context $Context -Selection $Selection -Plan $plan -Before $before -Earlier $earlier
-        try {
-            Register-UdpRestartTask -Context $Context
-            $restartReady = $true
-        }
-        catch { Write-UdpLog "UDP will not open by itself after a restart: $($_.Exception.Message)" -Level Warning }
     }
 
     # What is installed right before the first change.
@@ -322,20 +374,26 @@ function Invoke-UdpRun {
     try { Start-UdpPreparation -Context $Context -Selection $Selection -Plan $plan }
     catch { Write-UdpLog "Preparing tools ahead is not available: $($_.Exception.Message)" -Level Detail }
 
-    # 1. Restore point
+    # 1. Restore point. A continued run keeps the one from its beginning: a new one now would already have
+    #    in it what the first part has changed.
     $sync.CurrentStep = 'System Restore point'
     Write-UdpLog '=== System Restore point ===' -Level Step
     do {
         $answer = ''
         Set-UdpStepState -Context $Context -Id 'restorepoint' -Status 'Running' -Message 'Creating a restore point, so you can go back later. This can take a minute.'
-        $restore = New-UdpRestorePoint -Context $Context
+        $restore = $null
+        if ($earlier -and -not $Context.DryRun) { $restore = Get-UdpKeptRestorePoint -Context $Context -Name ([string]$earlier.restorePoint) }
+        if (-not $restore) {
+            $restore = New-UdpRestorePoint -Context $Context -Continued:([bool]$earlier)
+            $sync.RestoreLate = [bool]$earlier
+        }
         Set-UdpStepState -Context $Context -Id 'restorepoint' -Status $restore.Status -Message $restore.Message
         Write-UdpLog $restore.Message -Level $(if ($restore.Status -eq 'Failed') { 'Error' } else { 'Success' })
         if ($restore.Status -eq 'Failed') {
             $answer = Request-UdpDecision -Context $Context -Kind 'Failure' -Title 'The restore point could not be created' -Body (
                 "$($restore.Message)`r`n`r`n" +
-                "The restore point is the safety net that lets you undo UDP's changes. " +
-                "Without it, some changes (removed apps, uninstalled programs) are harder to undo.`r`n`r`n" +
+                "The restore point is the safety net: with it, Windows can put its settings and your desktop programs back in one step. " +
+                "Without it, changes can only be undone one by one, and some not at all.`r`n`r`n" +
                 'Do you want to try again, or continue without a restore point?') -Buttons @(
                 (New-UdpButton 'abort' 'Stop here' -Primary),
                 (New-UdpButton 'retry' 'Try again'),
@@ -343,10 +401,24 @@ function Invoke-UdpRun {
             if ($answer -notin 'retry', 'continue') { $sync.Aborted = $true }
         }
     } while ($answer -eq 'retry')
+    if ($Context.RunRecord -and $Context.RestorePoint -and -not $Context.RunRecord.restorePoint) { $Context.RunRecord.restorePoint = $Context.RestorePoint }
     [void]$results.Add([pscustomobject]@{ Id = 'restorepoint'; Name = 'System Restore point'; Status = $restore.Status; Message = $restore.Message })
+    $sync.Results = $results.ToArray()
     Set-UdpRunRecordStep -Context $Context -Id 'restorepoint' -Status $restore.Status
     $done++
     $sync.Progress = [int](100 * $done / $total)
+
+    # Have UDP come back after a restart, whoever asks for that restart: at the end for the report, in the
+    # middle to continue with the steps that are left. After the restore point, so going back to that does
+    # not bring this task back.
+    if (-not $Context.DryRun -and -not $sync.Aborted) {
+        try {
+            Register-UdpRestartTask -Context $Context
+            $restartReady = $true
+        }
+        catch { Write-UdpLog "UDP will not open by itself after a restart: $($_.Exception.Message)" -Level Warning }
+        $sync.RestartReady = $restartReady
+    }
 
     # 2. Steps, strictly in order
     for ($index = 0; $index -lt $plan.Count; $index++) {
@@ -354,7 +426,9 @@ function Invoke-UdpRun {
         # Some uninstallers finish a little later, during a step that uninstalls nothing itself.
         if ($step.Uninstalls -and -not $sync.Aborted) { $uninstaller = $step.Name }
         $result = New-UdpStepResult -Status Skipped -Message 'Not run: the run was stopped.'
+        $ran = $false
         while (-not $sync.Aborted) {
+            $ran = $true
             $result = Invoke-UdpStep -Context $Context -Step $step -Options $Selection[$step.Id]
             if ($result.Status -ne 'Failed' -or $sync.Aborted) { break }
 
@@ -371,88 +445,70 @@ function Invoke-UdpRun {
             if ($answer -notin 'retry', 'continue') { $sync.Aborted = $true }
             if ($answer -ne 'retry') { break }
         }
-        if ($uninstaller) {
+        if ($uninstaller -and $ran -and -not $sync.StopNow) {
             Set-UdpStepState -Context $Context -Id $step.Id -Status 'Running' -Message 'Checking what was uninstalled'
             $sync.Uninstalled += Save-UdpUninstalledApps -Context $Context -By $uninstaller
         }
 
         [void]$results.Add([pscustomobject]@{ Id = $step.Id; Name = $step.Name; Status = $result.Status; Message = $result.Message })
+        # After every step: should the run stop because of an error, the last page still has them.
+        $sync.Results = $results.ToArray()
         Set-UdpStepState -Context $Context -Id $step.Id -Status $result.Status -Message $result.Message
         $done++
         $sync.Progress = [int](100 * $done / $total)
     }
 
-    # 3. The run is over: UDP comes back after the restart only if there is a report to show.
-    if ($Context.DryRun) {
-        if ($Selection.Report) { Write-UdpLog '[dry run] would open UDP once more after the next sign-in, for the before/after report' -Level DryRun }
-    }
-    else {
-        $didSomething = @($results | Where-Object { $_.Id -ne 'restorepoint' -and $_.Status -in 'Success', 'Partial', 'Failed' }).Count -gt 0
-        $reportPending = [bool]($Selection.Report -and $before -and $restartReady -and ($didSomething -or $keptBefore))
-        if ($reportPending) { Write-UdpLog 'The before/after report opens by itself after the next sign-in.' -Level Info }
-        else { Unregister-UdpRestartTask -Context $Context }
-        $sync.ReportScheduled = $reportPending
-        Complete-UdpRunRecord -Context $Context -ReportPending $reportPending
+    # You are closing UDP without waiting: the run stays unfinished, and UDP offers to continue it.
+    if ($sync.StopNow) {
+        Stop-UdpPreparation -Context $Context
+        Unregister-UdpRestartTask -Context $Context
+        Write-UdpLog 'UDP was closed before the run was finished.' -Level Warning
+        return
     }
 
-    # 4. Cleanup
+    # 3. Cleanup
     $sync.CurrentStep = 'Cleaning up'
     Stop-UdpPreparation -Context $Context
-    Invoke-UdpCleanup -Context $Context
+    $sync.LeftTools = @(Invoke-UdpCleanup -Context $Context)
     if ($uninstaller) { $sync.Uninstalled += Save-UdpUninstalledApps -Context $Context -By $uninstaller }
     if ($emptyBefore.Count -gt 0) {
         try { $emptyNow = @(Get-UdpEmptyApps); $sync.EmptyApps = @($emptyBefore | Where-Object { $emptyNow -notcontains $_ } | Sort-Object -Unique) }
         catch { Write-UdpLog "Could not look for empty apps: $($_.Exception.Message)" -Level Detail }
     }
     if (-not $Context.DryRun) { $sync.RestoreLost = -not (Test-UdpRestorePointKept -Context $Context) }
+
+    # 4. The run is over: UDP comes back after the restart only if there is a report to show.
+    if ($Context.DryRun) {
+        if ($Selection.Report) { Write-UdpLog '[dry run] would open UDP once more after the next sign-in, for the before/after report' -Level DryRun }
+    }
+    else {
+        $didSomething = @($results | Where-Object { $_.Id -ne 'restorepoint' -and $_.Status -in 'Success', 'Partial', 'Failed' }).Count -gt 0
+        # A report from an earlier run is still to come: this one belongs to it.
+        $reportPending = [bool]($Selection.Report -and $before -and ($didSomething -or $keptBefore))
+        if ($reportPending -and $restartReady) { Write-UdpLog 'The before/after report opens by itself after the next sign-in.' -Level Info }
+        elseif ($reportPending) { Write-UdpLog 'The before/after report can be opened on the first page of UDP after the next restart.' -Level Info }
+        else { Unregister-UdpRestartTask -Context $Context }
+        $sync.ReportScheduled = $reportPending
+        Complete-UdpRunRecord -Context $Context -ReportPending $reportPending
+    }
     $sync.CurrentStep = 'Done'
     $sync.Progress = 100
     Write-UdpLog "UDP run finished. Log file: $($Context.LogFile)" -Level Step
-    $sync.Results = $results.ToArray()
 }
 
-# Starts Invoke-UdpRun in a background runspace. The runspace loads the same source files.
-function Start-UdpRunner {
-    param(
-        [Parameter(Mandatory)][hashtable]$Context,
-        [Parameter(Mandatory)][hashtable]$Selection
-    )
-
-    $sessionState = [System.Management.Automation.Runspaces.InitialSessionState]::CreateDefault()
-    try { $sessionState.ExecutionPolicy = [Microsoft.PowerShell.ExecutionPolicy]::Bypass } catch { }
-
-    $runspace = [System.Management.Automation.Runspaces.RunspaceFactory]::CreateRunspace($sessionState)
-    $runspace.ApartmentState = [System.Threading.ApartmentState]::STA
-    $runspace.ThreadOptions = [System.Management.Automation.Runspaces.PSThreadOptions]::ReuseThread
-    $runspace.Open()
-
-    $script = {
-        param($Context, $Selection)
-        $ProgressPreference = 'SilentlyContinue'
-        foreach ($folder in 'src\Core', 'src\Steps') {
-            foreach ($file in (Get-ChildItem -Path (Join-Path $Context.Root $folder) -Filter '*.ps1' | Sort-Object Name)) {
-                . $file.FullName
-            }
-        }
-        Set-UdpLogContext -Context $Context
-        try {
-            Invoke-UdpRun -Context $Context -Selection $Selection
-        }
-        catch {
-            $Context.Sync.FatalError = ($_ | Out-String).Trim()
-            Write-UdpLog "Unexpected error, the run stopped: $($Context.Sync.FatalError)" -Level Error
-        }
-        finally {
-            try { Stop-UdpPreparation -Context $Context } catch { }
-            $Context.Sync.Guide = $null
-            $Context.Sync.Finished = $true
-        }
+# The run on its background thread (Start-UdpBackground).
+function Invoke-UdpRunThread {
+    param([Parameter(Mandatory)][hashtable]$Context, [Parameter(Mandatory)][hashtable]$Selection)
+    try {
+        Invoke-UdpRun -Context $Context -Selection $Selection
     }
-
-    $powershell = [System.Management.Automation.PowerShell]::Create()
-    $powershell.Runspace = $runspace
-    [void]$powershell.AddScript($script.ToString()).AddArgument($Context).AddArgument($Selection)
-    $handle = $powershell.BeginInvoke()
-
-    return [pscustomobject]@{ PowerShell = $powershell; Runspace = $runspace; Handle = $handle }
+    catch {
+        $Context.Sync.FatalError = $_.Exception.Message
+        Write-UdpLog "Unexpected error, the run stopped: $(($_ | Out-String).Trim())" -Level Error
+    }
+    finally {
+        try { Stop-UdpPreparation -Context $Context } catch { }
+        $Context.Sync.Guide = $null
+        $Context.Sync.Finished = $true
+    }
 }

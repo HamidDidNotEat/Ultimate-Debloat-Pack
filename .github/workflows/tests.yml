@@ -1,4 +1,6 @@
-# Runs the self-tests on Windows with Windows PowerShell 5.1 on every push and pull request.
+# Runs the tests on Windows with Windows PowerShell 5.1: on every push and pull request, before a release is
+# published, and once a week, because the tools on the internet change without this repository.
+# The actions are pinned to one commit each, so nobody can change what runs here; Dependabot proposes new ones.
 name: Tests
 
 on:
@@ -7,22 +9,105 @@ on:
       - main
       - pre-release
   pull_request:
+  schedule:
+    - cron: '17 5 * * 1'
   workflow_dispatch:
+  workflow_call:
+    inputs:
+      release:
+        description: A release waits for these tests.
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
 jobs:
-  self-test:
-    runs-on: windows-latest
+  offline:
+    name: ${{ matrix.os }} ${{ matrix.culture }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            culture: en-US
+          - os: windows-2022
+            culture: en-US
+          # Dates and capital letters work differently in these languages.
+          - os: windows-latest
+            culture: tr-TR
+          - os: windows-latest
+            culture: th-TH
+          - os: windows-11-arm
+            culture: en-US
+            optional: true
+    runs-on: ${{ matrix.os }}
+    continue-on-error: ${{ matrix.optional == true }}
+    timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
-      - name: Self-test (syntax, encoding, config, XAML, online sources)
+      - name: Self-test (files, names, config, pages, helpers, reading the PC)
         shell: powershell
-        run: powershell.exe -NoProfile -ExecutionPolicy Bypass -STA -File tests\Test-UDP.ps1 -Online
+        run: powershell.exe -NoProfile -ExecutionPolicy Bypass -STA -File tests\Test-UDP.ps1 -Culture ${{ matrix.culture }}
 
-      - name: Failure tests (broken downloads, failing steps, restarts)
+      - name: Failure tests (broken downloads, failing steps, restarts, putting apps back)
         if: always()
         shell: powershell
-        run: powershell.exe -NoProfile -ExecutionPolicy Bypass -STA -File tests\Test-Failures.ps1
+        run: powershell.exe -NoProfile -ExecutionPolicy Bypass -STA -File tests\Test-Failures.ps1 -Culture ${{ matrix.culture }}
+
+      - name: Safety tests (starting as administrator, folders, signatures, policies, windows)
+        if: always()
+        shell: powershell
+        run: powershell.exe -NoProfile -ExecutionPolicy Bypass -STA -File tests\Test-Safety.ps1 -Culture ${{ matrix.culture }}
+
+      - name: The one-line start in PowerShell 7
+        if: always()
+        shell: pwsh
+        run: pwsh -NoProfile -ExecutionPolicy Bypass -File tests\Test-Safety.ps1 -Part Start -Culture ${{ matrix.culture }}
+
+  online:
+    name: The pinned tools
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Win11Debloat, UninstallEdge.ps1, BCU and the official downloads
+        shell: powershell
+        run: powershell.exe -NoProfile -ExecutionPolicy Bypass -STA -File tests\Test-UDP.ps1 -Part Tools
+
+  store:
+    # What the Microsoft Store offers changes any day. That has to be seen, but must not stop a release.
+    name: Apps that can be put back
+    runs-on: windows-latest
+    continue-on-error: ${{ inputs.release == true }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Every ID in config/apps.json
+        shell: powershell
+        run: powershell.exe -NoProfile -ExecutionPolicy Bypass -STA -File tests\Test-UDP.ps1 -Part Apps
+
+  dry-run:
+    # Downloads the real tools and lets Win11Debloat say what it would change. Windows Server is not what UDP is
+    # made for, so this only informs.
+    name: Dry run of every step
+    runs-on: windows-latest
+    continue-on-error: true
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Dry run
+        shell: powershell
+        run: powershell.exe -NoProfile -ExecutionPolicy Bypass -STA -File tests\Test-UDP.ps1 -Part DryRun

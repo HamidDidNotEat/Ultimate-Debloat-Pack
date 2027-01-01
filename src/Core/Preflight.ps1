@@ -1,64 +1,93 @@
-# System checks that run before the wizard opens: admin rights, Windows version, PowerShell,
-# internet, winget, GPU and installed browsers. Nothing here changes the system.
+# What UDP has to know about this PC before the wizard opens: Windows version, internet, winget, graphics
+# card, installed browsers, the account it runs with. Nothing here changes the system. It is asked on a
+# background thread, every question has a time limit, and what does not answer in time is left open.
 
-function Test-UdpIsAdmin {
-    $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
-    $principal = New-Object Security.Principal.WindowsPrincipal($identity)
-    return $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+# ---------------------------------------------------------------- internet
+
+# Is this PC connected to any network? Answers at once.
+function Test-UdpNetwork {
+    try { return [System.Net.NetworkInformation.NetworkInterface]::GetIsNetworkAvailable() } catch { return $true }
 }
 
+# Asks two large sites at the same time; the first answer counts, also "you may not ask like this". The login
+# page of a hotel's Wi-Fi does not: it cannot prove to be one of these sites.
+# Not api.github.com: every question to it counts against GitHub's hourly limit.
 function Test-UdpInternet {
-    # Not api.github.com: every question to it counts against GitHub's hourly limit.
-    foreach ($uri in 'https://github.com', 'https://www.microsoft.com') {
-        try {
-            $null = Invoke-WebRequest -Uri $uri -Method Head -UseBasicParsing -TimeoutSec 10 -UserAgent 'UDP' -ErrorAction Stop
-            return $true
+    param([int]$Seconds = 10)
+    if (-not (Test-UdpNetwork)) { return $false }
+    [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+    $questions = @()
+    try {
+        foreach ($address in 'https://github.com', 'https://www.microsoft.com') {
+            $request = [System.Net.WebRequest]::Create($address)
+            $request.Method = 'HEAD'
+            $request.UserAgent = 'UDP'
+            $request.Timeout = $Seconds * 1000
+            $ask = [Delegate]::CreateDelegate([Func[System.Net.WebResponse]], $request, 'GetResponse')
+            $questions += @{ Request = $request; Answer = [System.Threading.Tasks.Task[System.Net.WebResponse]]::Factory.StartNew($ask) }
         }
-        catch {
-            # A HEAD request can be refused (405) while the connection itself works.
-            if ($_.Exception.Response) { return $true }
+        $watch = [System.Diagnostics.Stopwatch]::StartNew()
+        while ($watch.Elapsed.TotalSeconds -lt $Seconds + 2) {
+            $open = 0
+            foreach ($question in $questions) {
+                if (-not $question.Answer.IsCompleted) { $open++; continue }
+                if (-not $question.Answer.IsFaulted) { return $true }
+                $reason = $question.Answer.Exception.GetBaseException()
+                if ($reason -is [System.Net.WebException] -and $reason.Response) { return $true }
+            }
+            if ($open -eq 0) { return $false }
+            Start-Sleep -Milliseconds 50
+        }
+        return $false
+    }
+    catch { return $false }
+    finally {
+        foreach ($question in $questions) {
+            try { if ($question.Answer.IsCompleted -and -not $question.Answer.IsFaulted) { $question.Answer.Result.Dispose() } else { $question.Request.Abort() } } catch { }
         }
     }
-    return $false
 }
 
-function Get-UdpWingetVersion {
-    $winget = Get-Command winget.exe -ErrorAction SilentlyContinue
-    if (-not $winget) { return $null }
-    # winget is there, but does not answer now and then, while another program uses it too. One failed
-    # question must not mean "no winget" for as long as UDP is open.
-    foreach ($attempt in 1..3) {
-        try {
-            # Collect all output before taking the first line: stopping the pipeline early would
-            # end winget and turn its exit code into -1.
-            $output = @(& $winget.Source --version 2>$null)
-            if ($LASTEXITCODE -eq 0 -and $output.Count -gt 0) { return ([string]$output[0]).Trim() }
-        }
-        catch { }
-        if ($attempt -lt 3) { Start-Sleep -Milliseconds 300 }
-    }
-    return $null
-}
+# ---------------------------------------------------------------- browsers
 
-# Browsers register themselves under StartMenuInternet. Edge and Internet Explorer are not counted
-# as an alternative browser.
-function Get-UdpInstalledBrowsers {
+# Browsers register themselves under StartMenuInternet. Only one whose program is still there counts: an
+# uninstaller can leave its entry behind. Each has Key (its name there), Name and Path.
+function Get-UdpRegisteredBrowsers {
     $roots = @(
         'HKLM:\SOFTWARE\Clients\StartMenuInternet',
         'HKLM:\SOFTWARE\WOW6432Node\Clients\StartMenuInternet',
         'HKCU:\SOFTWARE\Clients\StartMenuInternet'
     )
-    $names = @()
+    $seen = @{}
     foreach ($root in $roots) {
-        foreach ($key in (Get-ChildItem -Path $root -ErrorAction SilentlyContinue)) {
-            if ($key.PSChildName -match '^(Microsoft Edge|IEXPLORE\.EXE)') { continue }
-            $display = (Get-ItemProperty -LiteralPath $key.PSPath -ErrorAction SilentlyContinue).'(default)'
+        foreach ($key in (Get-ChildItem -LiteralPath $root -ErrorAction SilentlyContinue)) {
+            $path = ''
+            $command = Get-Item -LiteralPath (Join-Path $key.PSPath 'shell\open\command') -ErrorAction SilentlyContinue
+            if ($command) { $path = Get-UdpCommandPath -Command ([string]$command.GetValue('')) }
+            if (-not $path -or $seen[$path] -or -not (Test-Path -LiteralPath $path)) { continue }
+            $seen[$path] = $true
+            $display = [string]$key.GetValue('')
             if (-not $display) { $display = $key.PSChildName }
-            if ($names -notcontains $display) { $names += $display }
+            [pscustomobject]@{ Key = $key.PSChildName; Name = $display; Path = $path }
         }
     }
+}
+
+# The program in a command line: "C:\Program Files\X\x.exe" --flag
+function Get-UdpCommandPath {
+    param([string]$Command)
+    $text = [Environment]::ExpandEnvironmentVariables($Command).Trim()
+    if ($text -match '^"([^"]+)"') { return $Matches[1] }
+    if ($text -match '^(.+?\.exe)(\s|$)') { return $Matches[1] }
+    return $text
+}
+
+# The names of the browsers on this PC. Edge and Internet Explorer are not counted: this answers "is there
+# another one?".
+function Get-UdpInstalledBrowsers {
+    $names = @(Get-UdpRegisteredBrowsers | Where-Object { $_.Key -notmatch '^(Microsoft Edge|IEXPLORE\.EXE)' -and $_.Path -notmatch '\\(msedge|iexplore)\.exe$' } | ForEach-Object { $_.Name })
     # Callers wrap the result in @() so that zero or one browser still gives an array.
-    return $names
+    return @($names | Select-Object -Unique)
 }
 
 # Paths of msedge.exe that still exist.
@@ -74,21 +103,12 @@ function Get-UdpEdgeExePaths {
 
 # Edge's own entry in Settings > Apps (not "Microsoft Edge WebView2 Runtime" or "Microsoft Edge Update").
 function Test-UdpEdgeUninstallEntry {
-    $keys = @(
-        'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*',
-        'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*',
-        'HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*'
-    )
-    foreach ($key in $keys) {
-        $entry = Get-ItemProperty -Path $key -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -eq 'Microsoft Edge' }
-        if ($entry) { return $true }
-    }
-    return $false
+    return (@(Get-UdpUninstallEntries | Where-Object { $_.Name -eq 'Microsoft Edge' }).Count -gt 0)
 }
 
 # Edge counts as installed while its uninstall entry or msedge.exe is still there.
 function Test-UdpEdgeInstalled {
-    return ((Test-UdpEdgeUninstallEntry) -or (@(Get-UdpEdgeExePaths).Count -gt 0))
+    return (@(Get-UdpEdgeExePaths).Count -gt 0 -or (Test-UdpEdgeUninstallEntry))
 }
 
 function Test-UdpWebView2Installed {
@@ -100,18 +120,14 @@ function Test-UdpWebView2Installed {
     return $false
 }
 
+# ---------------------------------------------------------------- Windows
+
 # Windows 11 ships a tar.exe built with liblzma, which can extract .7z archives.
 # The older tar.exe in Windows 10 may not, so BCU's "Run once" mode falls back to winget there.
 function Test-UdpTarSupports7z {
     $tar = Join-Path $env:SystemRoot 'System32\tar.exe'
     if (-not (Test-Path -LiteralPath $tar)) { return $false }
-    try {
-        $version = (& $tar --version 2>$null) -join ' '
-        return ($version -match 'liblzma')
-    }
-    catch {
-        return $false
-    }
+    return ([string](Get-UdpProcessText -FilePath $tar -ArgumentList '--version' -TimeoutSeconds 10) -match 'liblzma')
 }
 
 # The system's own PROCESSOR_ARCHITECTURE (AMD64, ARM64 or x86), read from the registry: asking
@@ -124,44 +140,117 @@ function Get-UdpArchitecture {
     return 'x86'
 }
 
-# Joined to a company domain? Windows only applies the default associations policy there.
-function Test-UdpDomainJoined {
-    $computer = Get-CimInstance -ClassName Win32_ComputerSystem -ErrorAction SilentlyContinue
-    return [bool]($computer -and $computer.PartOfDomain)
+# Everything about Windows itself comes from the registry: WMI is slow, and broken on some PCs.
+# Supported: Windows 11, and Windows 10 from version 1809 on, which the tools and winget need too.
+function Get-UdpWindowsInfo {
+    $windows = Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion' -ErrorAction Stop
+    $build = [int]$windows.CurrentBuildNumber
+    # Windows 11 still calls itself Windows 10 there.
+    $name = [string]$windows.ProductName
+    if ($build -ge 22000) { $name = $name -replace '^Windows 10', 'Windows 11' }
+    return @{
+        OSCaption      = $name
+        Build          = $build
+        UBR            = $windows.UBR
+        DisplayVersion = $windows.DisplayVersion
+        EditionID      = [string]$windows.EditionID
+        IsWindows11    = ($build -ge 22000)
+        IsSupportedOS  = ($build -ge 17763 -and [string]$windows.InstallationType -notlike 'Server*')
+    }
 }
 
-function Get-UdpSystemInfo {
-    $os = Get-CimInstance -ClassName Win32_OperatingSystem
-    $build = [int]$os.BuildNumber
-    $currentVersion = Get-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion' -ErrorAction SilentlyContinue
+# ---------------------------------------------------------------- all of it
 
-    $gpus = @(Get-CimInstance -ClassName Win32_VideoController -ErrorAction SilentlyContinue)
-    $nvidia = @($gpus | Where-Object { $_.Name -match 'NVIDIA' -or $_.AdapterCompatibility -match 'NVIDIA' })
+# What UDP assumes about something that did not answer: nothing is offered that may not work, and nobody is
+# kept out.
+function New-UdpSystem {
+    return [hashtable]::Synchronized(@{
+            OSCaption = 'Windows'; Build = [Environment]::OSVersion.Version.Build; UBR = 0; DisplayVersion = ''; EditionID = ''; IsWindows11 = $false; IsSupportedOS = $true
+            Architecture = 'x64'; PSVersion = $PSVersionTable.PSVersion.ToString(); PSEdition = [string]$PSVersionTable.PSEdition
+            Internet = $false; Winget = $false; WingetVersion = $null; WingetTooOld = $false; GpuNames = @(); NvidiaGpu = $false
+            InstalledBrowsers = @(); EdgeInstalled = $false; WebView2Installed = $false; TarSupports7z = $false
+            # Set when UDP runs with another account than the one of the person at the screen (Start.ps1).
+            OtherAccount = $null
+            # The questions that are still open.
+            Open = @()
+        })
+}
 
-    $wingetVersion = Get-UdpWingetVersion
+# Fills $System, one question after another. One that fails is logged and does not stop the others.
+function Update-UdpSystem {
+    param([Parameter(Mandatory)][hashtable]$Context, [Parameter(Mandatory)][hashtable]$System, [string]$StartedBy)
+    # The account first: without an answer, UDP would not ask whether it is the right one.
+    $questions = [ordered]@{
+        'the account'               = { $System.OtherAccount = Get-UdpOtherAccount -StartedBy $StartedBy }
+        'the version of Windows'    = { foreach ($entry in (Get-UdpWindowsInfo).GetEnumerator()) { $System[$entry.Key] = $entry.Value }; $System.Architecture = Get-UdpArchitecture }
+        'the installed browsers'    = {
+            $System.InstalledBrowsers = @(Get-UdpInstalledBrowsers)
+            $System.EdgeInstalled = Test-UdpEdgeInstalled
+            $System.WebView2Installed = Test-UdpWebView2Installed
+        }
+        'the unpacking of archives' = { $System.TarSupports7z = Test-UdpTarSupports7z }
+        'winget'                    = { Update-UdpSystemWinget -System $System }
+        'the graphics card'         = {
+            $cards = @(Get-CimInstance -ClassName Win32_VideoController -OperationTimeoutSec 10 -ErrorAction Stop)
+            $System.GpuNames = @($cards | ForEach-Object { [string]$_.Name })
+            $System.NvidiaGpu = @($cards | Where-Object { $_.Name -match 'NVIDIA' -or $_.AdapterCompatibility -match 'NVIDIA' }).Count -gt 0
+        }
+        'the internet'              = { $System.Internet = Test-UdpInternet }
+    }
+    $System.Open = @($questions.Keys)
+    foreach ($question in @($questions.Keys)) {
+        try { & $questions[$question] }
+        catch { Write-UdpLog "This PC did not say anything about $($question): $($_.Exception.Message)" -Level Warning }
+        $System.Open = @($System.Open | Where-Object { $_ -ne $question })
+    }
+}
 
-    return @{
-        OSCaption         = $os.Caption
-        Build             = $build
-        UBR               = $currentVersion.UBR
-        DisplayVersion    = $currentVersion.DisplayVersion
-        EditionID         = [string]$currentVersion.EditionID
-        IsWindows11       = ($build -ge 22000)
-        IsSupportedOS     = ($build -ge 10240)
-        Architecture      = Get-UdpArchitecture
-        PSVersion         = $PSVersionTable.PSVersion.ToString()
-        PSEdition         = $PSVersionTable.PSEdition
-        IsAdmin           = Test-UdpIsAdmin
-        DomainJoined      = Test-UdpDomainJoined
-        Internet          = Test-UdpInternet
-        Winget            = [bool]$wingetVersion
-        WingetVersion     = $wingetVersion
-        GpuNames          = @($gpus | ForEach-Object { $_.Name })
-        NvidiaGpu         = ($nvidia.Count -gt 0)
-        InstalledBrowsers = @(Get-UdpInstalledBrowsers)
-        EdgeInstalled     = Test-UdpEdgeInstalled
-        WebView2Installed = Test-UdpWebView2Installed
-        TarSupports7z     = Test-UdpTarSupports7z
+# Also asked again later, while winget is missing (Invoke-UdpPcWatch).
+function Update-UdpSystemWinget {
+    param([Parameter(Mandatory)][hashtable]$System)
+    $System.WingetTooOld = $false
+    $version = Get-UdpWingetVersion
+    $System.WingetVersion = $version
+    $System.WingetTooOld = [bool]($version -and -not (Test-UdpWingetVersion -Version $version))
+    $System.Winget = [bool]($version -and -not $System.WingetTooOld)
+}
+
+# Asks all of it on a background thread, while the "UDP is starting" window stays alive. After $Seconds UDP
+# opens with what it knows.
+function Get-UdpCheckedSystem {
+    param([Parameter(Mandatory)][hashtable]$Context, [string]$StartedBy, [int]$Seconds = 40)
+    $system = New-UdpSystem
+    $copy = $Context.Clone()
+    $copy.System = $system
+    $job = Start-UdpBackground -Context $copy -Function 'Update-UdpSystem' -Parameters @{ System = $system; StartedBy = $StartedBy }
+    $watch = [System.Diagnostics.Stopwatch]::StartNew()
+    $text = ''
+    while (-not $job.Shared.Done -and $watch.Elapsed.TotalSeconds -lt $Seconds) {
+        $now = 'Checking this PC...'
+        if ($watch.Elapsed.TotalSeconds -ge 3 -and @($system.Open).Count -gt 0) { $now = "Checking this PC: $(@($system.Open)[0])..." }
+        if ($now -ne $text) { $text = $now; Set-UdpSplashText -Splash $Context.Splash -Text $text } else { Update-UdpSplash -Splash $Context.Splash }
+        Start-Sleep -Milliseconds 40
+    }
+    if (-not $job.Shared.Done) { Write-UdpLog "These questions about this PC are still open after $Seconds seconds, so UDP goes on without the answers: $(@($system.Open) -join ', ')" -Level Warning }
+    [void](Stop-UdpBackground -Job $job)
+    return $system
+}
+
+# While the window is open and something is missing: Wi-Fi can need a moment after a restart, and winget can
+# be installed meanwhile. $Shared.Stop ends it.
+function Invoke-UdpPcWatch {
+    param([Parameter(Mandatory)][hashtable]$Context, [Parameter(Mandatory)][hashtable]$Watch)
+    $system = $Context.System
+    while (-not $Watch.Stop -and -not ($system.Internet -and $system.Winget)) {
+        if (-not $system.Internet -and (Test-UdpInternet)) { $system.Internet = $true; $Watch.News = $true }
+        if (-not $system.Winget) {
+            Update-UdpSystemWinget -System $system
+            if ($system.Winget) { $Watch.News = $true }
+        }
+        $pause = 3
+        # Asking for winget starts a program, and nobody installs it within seconds.
+        if ($system.Internet) { $pause = 10 }
+        for ($i = 0; $i -lt $pause * 5 -and -not $Watch.Stop; $i++) { Start-Sleep -Milliseconds 200 }
     }
 }
 
@@ -175,8 +264,9 @@ function Format-UdpSystemInfo {
     $browsers = 'none found'
     if ($System.InstalledBrowsers.Count -gt 0) { $browsers = $System.InstalledBrowsers -join ', ' }
 
-    $winget = 'not found (winget-based options will use direct downloads where possible)'
-    if ($System.Winget) { $winget = $System.WingetVersion }
+    $winget = 'not found (UDP uses direct downloads where it can)'
+    if ($System.WingetTooOld) { $winget = "$($System.WingetVersion), too old (UDP uses direct downloads where it can)" }
+    elseif ($System.Winget) { $winget = $System.WingetVersion }
 
     $gpu = 'none detected'
     if ($System.GpuNames.Count -gt 0) { $gpu = $System.GpuNames -join ', ' }
@@ -185,7 +275,6 @@ function Format-UdpSystemInfo {
         "Windows:            $windows",
         "Architecture:       $($System.Architecture)",
         "PowerShell:         $($System.PSVersion) ($($System.PSEdition))",
-        "Administrator:      $(if ($System.IsAdmin) { 'yes' } else { 'NO' })",
         "Internet:           $(if ($System.Internet) { 'connected' } else { 'NOT CONNECTED' })",
         "winget:             $winget",
         "Graphics:           $gpu",
@@ -193,5 +282,6 @@ function Format-UdpSystemInfo {
         "Microsoft Edge:     $(if ($System.EdgeInstalled) { 'installed' } else { 'not installed' })",
         "WebView2 Runtime:   $(if ($System.WebView2Installed) { 'installed' } else { 'not found' })"
     )
+    if ($System.OtherAccount) { $lines += "Account:            $($System.OtherAccount.Own) (signed in: $($System.OtherAccount.Desktop))" }
     return ($lines -join "`r`n")
 }

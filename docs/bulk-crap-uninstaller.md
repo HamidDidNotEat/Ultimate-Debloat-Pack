@@ -12,24 +12,26 @@ BCU lists every classic desktop program on the PC (OEM utilities, trial antiviru
 
 ## Modes in UDP
 
-**Run once (default).** UDP downloads the portable build (`BCUninstaller_<version>_portable.7z`) from the latest GitHub release, uses it, and deletes it with the temporary folder at the end.
+**Run once (default).** UDP downloads the portable build of the GitHub release it was tested with (v6.3, `BCUninstaller_6.3.0_portable.7z`), uses it, and deletes it at the end.
 - The archive is extracted with Windows' built-in `tar.exe`. Windows 11's `tar.exe` includes the LZMA library needed for `.7z`.
 - On Windows 10, the older `tar.exe` may not have it. Then UDP installs BCU with winget for this run and uninstalls it at the end.
 
-**Keep it installed** installs BCU with winget, and it stays installed.
+**Keep it installed** installs BCU with winget, and it stays installed. UDP only starts an installed BCU from a folder that other programs cannot change, such as `C:\Program Files`.
+
+BCU only exists for 64-bit and ARM PCs, so the step is not available on a 32-bit Windows.
 
 ## Language
 
 BCU opens in English, like UDP's guide, whatever the language of Windows. Before BCU starts, UDP sets its `Language` setting to `en-US` in `BCUninstaller.settings`, the XML file where BCU keeps its settings: next to `BCUninstaller.exe`, or next to its launcher when the exe is one of the `win-x64` / `win-arm64` builds below it.
 - **Run once:** the file is new and is deleted with the portable build at the end.
-- **Keep it installed:** only `Language` changes; your other BCU settings are kept. If you had chosen another language, the log says which one, and you can choose it again in BCU's settings.
+- **Keep it installed:** only `Language` changes; your other BCU settings are kept. If you had chosen another language, UDP puts it back when you close BCU.
 
 BCU throws away a settings file that has no `MiscVersion` element, so a new file gets an empty one, which BCU accepts. This follows `Program.PrepareSettings` and `CultureConfigurator` in BCU's source.
 
 ## Integrity: a documented exception
 
 BCU's binaries are **not Authenticode-signed** (checked on v6.3), so UDP cannot verify a publisher signature. Instead:
-- **Portable:** UDP checks the SHA256 digest that GitHub publishes for the release file (the `digest` field of the release asset in the GitHub API). The version UDP was tested with (v6.3) is stored with its SHA256 in `config/tools.json`; UDP uses it when a newer one cannot be checked. A file that does not match is deleted and downloaded once more; if it fails again, the step is skipped.
+- **Portable:** the release UDP was tested with (v6.3) is stored with its SHA256 in `config/tools.json`, and UDP only uses that file. One that does not match is deleted and downloaded once more; if it fails again, it is never run, and the step fails and offers *Try again*.
 - **Installed:** winget checks the installer hash from its manifest.
 
 This exception is recorded in the `integrity.notes` of the `bcu` entry in `config/tools.json`.

@@ -29,6 +29,8 @@
         </Border>
 
         <TextBlock Style="{StaticResource Muted}"
-                   Text="Every action is written to the log below. When a tool needs you, UDP explains what to do first, opens it, keeps the instructions on screen, and continues by itself when you close it. Only one tool window is open at a time. If Windows restarts before the run is finished, UDP opens again after you sign in and offers to do the rest."/>
+                   Text="Every action is written to the log below. When a tool needs you, UDP explains what to do first, opens it, keeps the instructions on screen, and continues by itself when you close it. Only one tool window is open at a time."/>
+        <TextBlock x:Name="RestartNote" Style="{StaticResource Muted}"
+                   Text="If Windows restarts before the run is finished, UDP opens again after you sign in and offers to do the rest."/>
     </StackPanel>
 </ScrollViewer>

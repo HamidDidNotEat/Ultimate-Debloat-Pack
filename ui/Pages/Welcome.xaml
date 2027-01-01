@@ -6,8 +6,24 @@
         <TextBlock Style="{StaticResource PageSubtitle}"
                    Text="UDP runs a set of well-known debloat and privacy tools for you, one after another, from their official sources. Each page explains one tool and lets you choose what it does."/>
 
+        <Border x:Name="PreflightWarnings" Style="{StaticResource WarningBox}" Margin="0,0,0,10" Visibility="Collapsed">
+            <StackPanel>
+                <TextBlock x:Name="PreflightWarningsText" Style="{StaticResource Body}" Margin="0"/>
+                <Button x:Name="GetWingetButton" Content="Get App Installer (winget) from the Microsoft Store" Style="{StaticResource SecondaryButton}"
+                        HorizontalAlignment="Left" Margin="0,8,0,2" Visibility="Collapsed"/>
+            </StackPanel>
+        </Border>
+
         <Border x:Name="UpdateBox" Style="{StaticResource InfoBox}" Margin="0,0,0,10" Visibility="Collapsed">
             <TextBlock x:Name="UpdateText" Style="{StaticResource Body}" Margin="0"/>
+        </Border>
+
+        <Border x:Name="LastRunBox" Style="{StaticResource InfoBox}" Margin="0,0,0,10" Visibility="Collapsed">
+            <StackPanel>
+                <TextBlock x:Name="LastRunText" Style="{StaticResource Body}"/>
+                <Button x:Name="OpenReportButton" Content="Open the before/after report" Style="{StaticResource SecondaryButton}"
+                        HorizontalAlignment="Left" Margin="0,2,0,2" Visibility="Collapsed"/>
+            </StackPanel>
         </Border>
 
         <Border Style="{StaticResource InfoBox}" Margin="0,0,0,10">
@@ -27,9 +43,9 @@
 
         <Border Style="{StaticResource InfoBox}" Margin="0,0,0,10">
             <StackPanel>
-                <TextBlock Text="You can always come back" Style="{StaticResource SectionTitle}" Margin="0,0,0,2"/>
+                <TextBlock Text="Coming back later" Style="{StaticResource SectionTitle}" Margin="0,0,0,2"/>
                 <TextBlock Style="{StaticResource Body}"
-                           Text="Looking for something later (logs, reports), want to change something, or want this PC back as it was before? Just open UDP again with the same command:"/>
+                           Text="Looking for the logs or a report, missing an app, or want to undo something? Open UDP again with the same command:"/>
                 <TextBox x:Name="StartCommandText" IsReadOnly="True" FontFamily="Consolas" FontSize="12.5" Padding="8,5" Margin="0,2,0,8" HorizontalAlignment="Left"
                          BorderBrush="{StaticResource InfoBorderBrush}" Background="{StaticResource SurfaceBrush}" Foreground="{StaticResource TextBrush}"/>
                 <TextBlock x:Name="RestoreText" Style="{StaticResource Body}" Visibility="Collapsed"/>
@@ -43,7 +59,7 @@
         <Border Style="{StaticResource Card}">
             <StackPanel>
                 <TextBlock Text="What UDP does" Style="{StaticResource SectionTitle}" Margin="0,0,0,4"/>
-                <TextBlock Style="{StaticResource Body}" Margin="0,0,0,1" Text="1. Creates a System Restore point."/>
+                <TextBlock Style="{StaticResource Body}" Margin="0,0,0,1" Text="1. Creates a System Restore point, so Windows' settings and your desktop programs can be put back in one step."/>
                 <TextBlock Style="{StaticResource Body}" Margin="0,0,0,1" Text="2. Win11Debloat: removes preinstalled apps and applies privacy and usability tweaks."/>
                 <TextBlock Style="{StaticResource Body}" Margin="0,0,0,1" Text="3. O&amp;O ShutUp10++: privacy settings, chosen by you or imported from your own exported file."/>
                 <TextBlock Style="{StaticResource Body}" Margin="0,0,0,1" Text="4. Bulk Crap Uninstaller: you remove the desktop programs you do not want."/>
@@ -51,31 +67,11 @@
                 <TextBlock Style="{StaticResource Body}" Margin="0,0,0,1" Text="6. Removes Microsoft Edge (optional) and keeps WebView2."/>
                 <TextBlock Style="{StaticResource Body}" Margin="0,0,0,1" Text="7. NVCleanstall: a lean NVIDIA driver (optional, NVIDIA graphics cards only)."/>
                 <TextBlock Style="{StaticResource Body}" Margin="0,0,0,1" Text="8. Autoruns: you review what still starts with Windows."/>
-                <TextBlock Style="{StaticResource Body}" Text="Then a single restart at the very end."/>
+                <TextBlock Style="{StaticResource Body}" Text="Then UDP asks you to restart Windows, at the very end."/>
                 <TextBlock Style="{StaticResource Muted}"
-                           Text="Every tool is downloaded at run time from its official source and checked (digital signature or published checksum) before it runs. Nothing third-party is bundled with UDP."/>
+                           Text="Every tool is downloaded at run time from its official source and checked (digital signature, or a checksum that UDP knows) before it runs. Nothing third-party is bundled with UDP."/>
                 <TextBlock Style="{StaticResource Muted}" Margin="0,4,0,0"
                            Text="Language: every tool opens in English, like UDP, whatever the language of Windows, so the guides match what you see. Chrome and Brave get English as their recommended language, which you can still change in their settings."/>
-            </StackPanel>
-        </Border>
-
-        <Border Style="{StaticResource WarningBox}">
-            <StackPanel>
-                <TextBlock Text="Disclaimer" Style="{StaticResource SectionTitle}" Margin="0,0,0,2"/>
-                <TextBlock Style="{StaticResource Body}" Margin="0"
-                           Text="UDP changes system settings, removes apps and can remove Microsoft Edge. It creates a restore point first, but some of these changes cannot be undone by UDP itself. Use it at your own risk: UDP and the authors of the tools it runs give no warranty."/>
-            </StackPanel>
-        </Border>
-
-        <Border x:Name="PreflightWarnings" Style="{StaticResource WarningBox}" Visibility="Collapsed">
-            <TextBlock x:Name="PreflightWarningsText" Style="{StaticResource Body}" Margin="0"/>
-        </Border>
-
-        <Border x:Name="LastRunBox" Style="{StaticResource InfoBox}" Visibility="Collapsed">
-            <StackPanel>
-                <TextBlock x:Name="LastRunText" Style="{StaticResource Body}"/>
-                <Button x:Name="OpenReportButton" Content="Open the before/after report" Style="{StaticResource SecondaryButton}"
-                        HorizontalAlignment="Left" Margin="0,2,0,2" Visibility="Collapsed"/>
             </StackPanel>
         </Border>
 
@@ -94,11 +90,20 @@
             <Button x:Name="RevertPoliciesButton" Content="Revert browser policies created by UDP" Style="{StaticResource SecondaryButton}" Margin="0"/>
         </StackPanel>
 
-        <TextBlock Style="{StaticResource Muted}" Margin="0,4,0,8"
-                   Text="UDP keeps a few small files in C:\ProgramData\UDP. Please do not delete them: UDP needs them to undo the browser policies it set, to continue a run that was cut off, to show your before/after report and to know which apps were uninstalled."/>
+        <TextBlock x:Name="DataFolderText" Style="{StaticResource Muted}" Margin="0,4,0,8"/>
+
+        <Border Style="{StaticResource WarningBox}">
+            <StackPanel>
+                <TextBlock Text="Disclaimer" Style="{StaticResource SectionTitle}" Margin="0,0,0,2"/>
+                <TextBlock Style="{StaticResource Body}" Margin="0"
+                           Text="UDP changes system settings, removes apps and can remove Microsoft Edge. It creates a restore point first and notes what is uninstalled, but not everything can be undone: some Store apps cannot come back, and a program that is put back starts without its old settings. Use UDP at your own risk: UDP and the authors of the tools it runs give no warranty."/>
+            </StackPanel>
+        </Border>
 
         <CheckBox x:Name="AgreeCheck" Margin="0,8,0,0" FontWeight="SemiBold">
             <TextBlock TextWrapping="Wrap" Text="I have read the disclaimer and I use UDP at my own risk."/>
         </CheckBox>
+        <TextBlock x:Name="AgreeHint" Style="{StaticResource Body}" Foreground="#B45309" FontWeight="SemiBold" Margin="22,4,0,0" Visibility="Collapsed"
+                   Text="Please read the disclaimer above and tick this box, then click Next."/>
     </StackPanel>
 </ScrollViewer>

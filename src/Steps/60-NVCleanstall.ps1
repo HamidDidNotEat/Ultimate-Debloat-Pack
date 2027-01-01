@@ -39,18 +39,11 @@ Without the NVIDIA App you lose DLSS Override, ShadowPlay (Instant Replay and re
 
 function Find-UdpNVCleanstallExe {
     param($Tool)
-    $candidates = @()
-    $location = Get-UdpInstallLocation -DisplayNamePattern $Tool.uninstallDisplayName
-    if ($location) { $candidates += (Join-Path $location $Tool.exeName) }
-    $candidates += (Join-Path $env:ProgramFiles "NVCleanstall\$($Tool.exeName)")
-    $candidates += (Join-Path ${env:ProgramFiles(x86)} "NVCleanstall\$($Tool.exeName)")
-    foreach ($candidate in $candidates) {
-        if ($candidate -and (Test-Path -LiteralPath $candidate)) { return $candidate }
-    }
-    return $null
+    return (Find-UdpInstalledExe -DisplayNamePattern $Tool.uninstallDisplayName -Folder 'NVCleanstall' -ExeName $Tool.exeName)
 }
 
-# Fallback when winget is missing or fails: the user downloads the installer from TechPowerUp.
+# Fallback when winget is missing or fails: the user downloads the installer from TechPowerUp. Returns '' when
+# its setup was open, otherwise why not. What others can change is only used as a copy in UDP's own folder.
 function Install-UdpNVCleanstallManually {
     param([hashtable]$Context, $Tool)
 
@@ -60,9 +53,10 @@ function Install-UdpNVCleanstallManually {
         'UDP checks that it is signed by TechPowerUp before running it.') -Buttons @(
         (New-UdpButton 'open' 'Open the download page' -Primary),
         (New-UdpButton 'skip' 'Skip NVCleanstall'))
-    if ($answer -ne 'open') { return $false }
+    if ($answer -ne 'open') { return 'you did not want to download it yourself' }
 
-    Start-Process $Tool.downloadPage
+    # Through Explorer, so the browser does not start with UDP's administrator rights.
+    Open-UdpPage -Address $Tool.downloadPage
     $file = ''
     while (-not $file) {
         $answer = Request-UdpDecision -Context $Context -Kind 'Confirm' -Beside -Title 'Download NVCleanstall' -Body (
@@ -71,17 +65,19 @@ function Install-UdpNVCleanstallManually {
             '3. Click "Choose the file" here and select the file you downloaded.') -Buttons @(
             (New-UdpButton 'choose' 'Choose the file' -Primary),
             (New-UdpButton 'skip' 'Skip'))
-        if ($answer -ne 'choose') { return $false }
+        if ($answer -ne 'choose') { return 'you skipped the download' }
         $file = Request-UdpDecision -Context $Context -Kind 'PickFile' -Title 'Select the NVCleanstall installer' -Body 'Select the NVCleanstall installer you just downloaded.' -FileFilter 'NVCleanstall installer|NVCleanstall*.exe|Programs|*.exe'
-        if ($file -and -not (Test-Path -LiteralPath $file)) { return $false }
+        # You are closing UDP: no further question.
+        if (-not $file -and $Context.Sync.Aborted) { return 'UDP was being closed' }
+        if ($file -and -not (Test-Path -LiteralPath $file)) { $file = '' }
     }
 
-    $check = Test-UdpSignature -Path $file -ExpectedSigner $Tool.integrity.expectedSigner
-    if (-not $check.Valid) {
-        throw (New-Object System.Security.SecurityException("The selected file failed the signature check ($($check.Reason)); it was not run."))
-    }
-    Invoke-UdpInteractiveProcess -FilePath $file -Label 'The NVCleanstall installer' | Out-Null
-    return $true
+    $copy = Join-Path (New-UdpWorkFolder -Context $Context -Name 'nvcleanstall') 'NVCleanstall-setup.exe'
+    Copy-Item -LiteralPath $file -Destination $copy -ErrorAction Stop
+    Assert-UdpSignature -Path $copy -Tool $Tool
+    $run = Invoke-UdpInteractiveProcess -FilePath $copy -Label 'The NVCleanstall installer'
+    if ($run.ExitCode -ne 0) { Write-UdpLog "The NVCleanstall installer ended with code $($run.ExitCode)." -Level Warning; return "its setup ended with code $($run.ExitCode)" }
+    return ''
 }
 
 function Invoke-UdpNVCleanstall {
@@ -102,17 +98,14 @@ function Invoke-UdpNVCleanstall {
     else {
         $install = Install-UdpWingetPackage -Context $Context -Id $tool.winget -Label $tool.name
         $exe = Find-UdpNVCleanstallExe -Tool $tool
-        if (-not $install.Success -or -not $exe) {
-            try {
-                if (-not (Install-UdpNVCleanstallManually -Context $Context -Tool $tool)) {
-                    return New-UdpStepResult -Status Skipped -Message 'NVCleanstall could not be installed with winget and the manual download was skipped.'
-                }
-            }
-            catch [System.Security.SecurityException] {
-                return New-UdpStepResult -Status Skipped -Message $_.Exception.Message
-            }
+        if (-not $exe -and $install.ExitCode -eq $script:UdpStoppedCode) { return New-UdpStepResult -Status Failed -Message 'You stopped the installation of NVCleanstall.' }
+        if (-not $exe) {
+            $problem = Install-UdpNVCleanstallManually -Context $Context -Tool $tool
             $exe = Find-UdpNVCleanstallExe -Tool $tool
-            if (-not $exe) { return New-UdpStepResult -Status Failed -Message 'NVCleanstall.exe was not found after installation.' }
+            $reason = 'winget says that it is installed, but UDP cannot find it.'
+            if (-not $install.Success) { $reason = Get-UdpWingetProblem -Code $install.ExitCode }
+            if (-not $exe -and $problem) { return New-UdpStepResult -Status Skipped -Message "NVCleanstall is not installed: $reason Then $problem." }
+            if (-not $exe) { return New-UdpStepResult -Status Failed -Message 'After the installation, NVCleanstall.exe was not found in a folder that only administrators can change.' }
         }
     }
 
@@ -121,6 +114,6 @@ function Invoke-UdpNVCleanstall {
         (New-UdpButton 'skip' 'Skip this step'))
     if ($answer -ne 'launch') { return New-UdpStepResult -Status Skipped -Message 'Skipped by you. NVCleanstall stays installed for later driver updates.' }
 
-    $run = Invoke-UdpInteractiveProcess -FilePath $exe -Label 'NVCleanstall' -WorkingDirectory (Split-Path -Parent $exe) -WaitForProcessName $tool.processName
+    $run = Invoke-UdpInteractiveProcess -FilePath $exe -Label 'NVCleanstall' -WorkingDirectory (Split-Path -Parent $exe) -WaitForProcessName $tool.processName -WaitForChildName $tool.childProcessName
     return New-UdpToolResult -Run $run -Name 'NVCleanstall' -Note ' It stays installed so you can use it for future driver updates.'
 }

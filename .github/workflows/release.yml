@@ -1,5 +1,9 @@
-# Publishes a GitHub release for every version tag (v*): UDP.zip, its SHA256SUMS (both used by
-# Get.ps1) and release notes taken from the matching CHANGELOG.md section.
+# Publishes a GitHub release for every version tag (v*), once all tests have passed: UDP.zip, its SHA256SUMS
+# (both used by Get.ps1) and release notes taken from the matching CHANGELOG.md section. It also records where
+# UDP.zip was built, so anyone can check that it comes from this repository:
+#   gh attestation verify UDP.zip --repo HamidDidNotEat/Ultimate-Debloat-Pack
+# Test versions have a tag without the "v" and get no release. Should one be tagged with it (v0.1.2-test1), it
+# becomes a pre-release, which the start command never installs.
 name: Release
 
 on:
@@ -8,20 +12,43 @@ on:
       - 'v*'
 
 permissions:
-  contents: write
+  contents: read
+
+concurrency:
+  group: release
 
 jobs:
-  release:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
+  tests:
+    uses: ./.github/workflows/tests.yml
+    with:
+      release: true
 
-      - name: Check that the tag matches the version in config/tools.json
+  release:
+    needs: tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Check the tag
         run: |
           version="${GITHUB_REF_NAME#v}"
           configured="$(jq -r '.project.version' config/tools.json)"
           if [ "$version" != "$configured" ]; then
-            echo "Tag $GITHUB_REF_NAME does not match project.version $configured in config/tools.json" >&2
+            echo "::error::Tag $GITHUB_REF_NAME does not match project.version $configured in config/tools.json"
+            exit 1
+          fi
+          branch=main
+          case "$version" in *-*) branch=pre-release ;; esac
+          if ! git merge-base --is-ancestor HEAD "origin/$branch"; then
+            echo "::error::The commit of $GITHUB_REF_NAME is not on the branch $branch"
             exit 1
           fi
 
@@ -30,6 +57,9 @@ jobs:
         # that are not needed to run UDP.
         run: |
           git archive --format=zip --output=UDP.zip HEAD
+          for file in UDP.ps1 src/Start/Loader.ps1 config/tools.json; do
+            unzip -l UDP.zip "$file" > /dev/null || { echo "::error::UDP.zip has no $file"; exit 1; }
+          done
           sha256sum UDP.zip > SHA256SUMS
 
       - name: Write the release notes from CHANGELOG.md
@@ -42,7 +72,7 @@ jobs:
             found { print }
           ' CHANGELOG.md > notes.md
           if [ ! -s notes.md ]; then
-            echo "CHANGELOG.md has no section for $version" >&2
+            echo "::error::CHANGELOG.md has no section for $version"
             exit 1
           fi
           {
@@ -56,7 +86,16 @@ jobs:
             echo "Or download \`UDP.zip\`, extract it and run \`Run-UDP.bat\`. SHA256 of UDP.zip: \`$(cut -d ' ' -f 1 SHA256SUMS)\`"
           } >> notes.md
 
+      - name: Record where UDP.zip was built
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: UDP.zip
+
       - name: Publish the release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" UDP.zip SHA256SUMS --title "Ultimate Debloat Pack $GITHUB_REF_NAME" --notes-file notes.md
+          GH_REPO: ${{ github.repository }}
+        run: |
+          options=(--verify-tag --latest)
+          case "$GITHUB_REF_NAME" in *-*) options=(--verify-tag --prerelease --latest=false) ;; esac
+          gh release create "$GITHUB_REF_NAME" UDP.zip SHA256SUMS --title "Ultimate Debloat Pack $GITHUB_REF_NAME" --notes-file notes.md "${options[@]}"

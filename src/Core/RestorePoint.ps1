@@ -4,6 +4,9 @@
 $script:RestorePointKey = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\SystemRestore'
 $script:RestorePointFrequencyValue = 'SystemRestorePointCreationFrequency'
 $script:RestorePointName = 'UDP (Ultimate Debloat Pack)'
+# At the end of the name when a run was cut off before and its first restore point is gone: what the first
+# part of the run has changed is in this one already.
+$script:RestorePointLate = ' (continued)'
 # Windows 11's own "point-in-time restore": the value, in MB, behind the slider "Maximum usage limit" in
 # Settings > System > Recovery.
 $script:PointInTimeKey = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Setup\Recovery\PITR\Settings'
@@ -63,80 +66,116 @@ function Set-UdpPointInTimeLimit {
 
 # Windows deletes every restore point at once when their room is full, and often it is only 2 to 5% of
 # the drive: removing apps and one Windows update can fill that. The room is only a limit, so making it
-# larger takes no space by itself. Never fails: the restore point was made in any case.
+# larger takes no space by itself. Never fails: the restore point was made in any case. Returns what has
+# changed, for the result of the step: this setting stays after the run.
 function Expand-UdpRestoreSpace {
     param([hashtable]$Space)
-    if (-not $Space) { return }
+    if (-not $Space) { return '' }
     $wanted = Get-UdpWantedRestoreSpace -Space $space
     Set-UdpPointInTimeLimit -Space $space -Wanted $wanted
     if ($space.Limit -lt 0 -or $space.Limit -ge $wanted) {
         $limit = 'no limit'
         if ($space.Limit -ge 0) { $limit = 'up to {0:n1} GB' -f ($space.Limit / 1GB) }
         Write-UdpLog ('Room for restore points: {0}, {1:n1} GB used' -f $limit, ($space.Used / 1GB)) -Level Detail
-        return
+        return ''
     }
     $vssadmin = Join-Path $env:SystemRoot 'System32\vssadmin.exe'
     $code = Invoke-UdpProcess -FilePath $vssadmin -ArgumentList @('resize', 'shadowstorage', "/for=$env:SystemDrive", "/on=$env:SystemDrive", "/maxsize=$([long]($wanted / 1MB))MB") -Label 'vssadmin'
-    if ($code -eq 0) { Write-UdpLog ('Room for restore points: raised from {0:n1} to {1:n1} GB, so Windows does not delete this one too soon' -f ($space.Limit / 1GB), ($wanted / 1GB)) -Level Info }
-    else { Write-UdpLog ('Room for restore points: still {0:n1} GB, Windows did not allow more. If it fills up, Windows deletes the restore point.' -f ($space.Limit / 1GB)) -Level Warning }
+    if ($code -ne 0) {
+        Write-UdpLog ('Room for restore points: still {0:n1} GB, Windows did not allow more. If it fills up, Windows deletes the restore point.' -f ($space.Limit / 1GB)) -Level Warning
+        return ''
+    }
+    Write-UdpLog ('Room for restore points: raised from {0:n1} to {1:n1} GB, so Windows does not delete this one too soon' -f ($space.Limit / 1GB), ($wanted / 1GB)) -Level Info
+    return (' Restore points may use up to {0:n0} GB of {1} from now on (before: {2:n0} GB), so Windows does not delete this one too soon.' -f ($wanted / 1GB), $env:SystemDrive, ($space.Limit / 1GB))
 }
 
+# Creates one before the run changes anything. $Continued: a run that was cut off goes on.
+# Windows needs up to a few minutes for it and sometimes gets stuck. It works on a thread of its own, so the
+# Run page can offer a way out.
 function New-UdpRestorePoint {
-    param([Parameter(Mandatory)][hashtable]$Context)
+    param([Parameter(Mandatory)][hashtable]$Context, [switch]$Continued, [int]$OfferSeconds = 240)
 
-    $drive = "$env:SystemDrive\"
-    $description = "$script:RestorePointName {0}" -f (Get-Date -Format 'yyyy-MM-dd HH:mm')
-
+    # With the seconds: UDP finds its new point by this name.
+    $description = "$script:RestorePointName $(Format-UdpTime 'yyyy-MM-dd HH:mm:ss')"
+    if ($Continued) { $description += $script:RestorePointLate }
     if ($Context.DryRun) {
-        Write-UdpLog "[dry run] would enable System Protection on $drive, give it enough room and create the restore point '$description'" -Level DryRun
+        Write-UdpLog "[dry run] would enable System Protection on $env:SystemDrive\, give it enough room and create the restore point '$description'" -Level DryRun
         return New-UdpStepResult -Status Success -Message 'Dry run: no restore point created.'
     }
 
-    Write-UdpLog "Enabling System Protection on $drive (no change if it is already on)" -Level Info
+    # As it was before the first try: one that hangs still has Windows' limit lifted.
+    if (-not $Context.RestoreLimit) { $Context.RestoreLimit = @{ Value = (Get-UdpRestorePointLimit) } }
+    $job = Start-UdpBackground -Context $Context -Function 'Invoke-UdpRestorePointCreation' -Parameters @{ Description = $description }
+    $watch = [System.Diagnostics.Stopwatch]::StartNew()
+    Start-UdpActivity
     try {
-        Enable-ComputerRestore -Drive $drive -ErrorAction Stop
-    }
-    catch {
-        return New-UdpStepResult -Status Failed -Message "Could not enable System Protection on ${drive}: $($_.Exception.Message). It may be disabled by a group policy."
-    }
-
-    # Windows allows one restore point every 24 hours by default (value in minutes, 1440).
-    # Set it to 0 for this one call and put the previous value back afterwards.
-    $previous = $null
-    $hadValue = $false
-    $item = Get-ItemProperty -Path $script:RestorePointKey -Name $script:RestorePointFrequencyValue -ErrorAction SilentlyContinue
-    if ($item) {
-        $hadValue = $true
-        $previous = $item.($script:RestorePointFrequencyValue)
-    }
-
-    try {
-        Set-ItemProperty -Path $script:RestorePointKey -Name $script:RestorePointFrequencyValue -Value 0 -Type DWord -ErrorAction Stop
-        Write-UdpLog "Creating restore point '$description' (this can take a minute)" -Level Info
-        Checkpoint-Computer -Description $description -RestorePointType 'MODIFY_SETTINGS' -ErrorAction Stop
-    }
-    catch {
-        return New-UdpStepResult -Status Failed -Message "Restore point creation failed: $($_.Exception.Message)"
+        while (-not $job.Shared.Done) {
+            if (Test-UdpStopNow) { throw (New-Object System.OperationCanceledException('Not finished: UDP was being closed.')) }
+            if ($watch.Elapsed.TotalSeconds -ge $OfferSeconds) {
+                Set-UdpActivity -Text "Windows has been creating the restore point for $([int][math]::Floor($watch.Elapsed.TotalMinutes)) minutes. It may still be working. If you think it is stuck, stop waiting: UDP then asks how to go on." -Button 'Stop waiting'
+                if (Test-UdpActivityClicked) { return New-UdpStepResult -Status Failed -Message 'You stopped waiting for Windows, so UDP does not know whether there is a restore point.' }
+            }
+            Start-Sleep -Milliseconds 200
+        }
     }
     finally {
-        if ($hadValue) {
-            Set-ItemProperty -Path $script:RestorePointKey -Name $script:RestorePointFrequencyValue -Value $previous -Type DWord -ErrorAction SilentlyContinue
-        }
-        else {
-            Remove-ItemProperty -Path $script:RestorePointKey -Name $script:RestorePointFrequencyValue -ErrorAction SilentlyContinue
-        }
+        Stop-UdpActivity
+        [void](Stop-UdpBackground -Job $job)
     }
+    if ($job.Shared.Error) { return New-UdpStepResult -Status Failed -Message "Windows could not create a restore point: $($job.Shared.Error)" }
 
     # After the restore point: on a PC that never had one, Windows has no room to enlarge before.
     $space = Get-UdpRestoreSpace
-    Expand-UdpRestoreSpace -Space $space
+    $room = Expand-UdpRestoreSpace -Space $space
+    $Context.RestorePoint = $description
+    $late = ''
+    if ($Continued) { $late = ' It is from the middle of the run: going back to it keeps what the first part has changed.' }
+    return New-UdpStepResult -Status Success -Message "Restore point created: '$description'.$late$room$(Get-UdpRestoreSpaceNote -Space $space)"
+}
 
-    $latest = Get-ComputerRestorePoint -ErrorAction SilentlyContinue | Sort-Object SequenceNumber | Select-Object -Last 1
-    if ($latest -and $latest.Description -eq $description) {
-        $Context.RestorePoint = $description
-        return New-UdpStepResult -Status Success -Message "Restore point created: '$description'.$(Get-UdpRestoreSpaceNote -Space $space)"
+# How many minutes Windows wants between two restore points; nothing when that was never set.
+function Get-UdpRestorePointLimit {
+    $item = Get-ItemProperty -Path $script:RestorePointKey -Name $script:RestorePointFrequencyValue -ErrorAction SilentlyContinue
+    if ($item) { return $item.($script:RestorePointFrequencyValue) }
+}
+
+# On the background thread. Throws the reason when there is no new restore point in the end.
+function Invoke-UdpRestorePointCreation {
+    param([hashtable]$Context, [Parameter(Mandatory)][string]$Description)
+
+    $drive = "$env:SystemDrive\"
+    Write-UdpLog "Enabling System Protection on $drive (no change if it is already on)" -Level Info
+    try { Enable-ComputerRestore -Drive $drive -ErrorAction Stop }
+    catch { throw "System Protection could not be switched on for ${drive}: $($_.Exception.Message). It may be disabled by a group policy." }
+
+    # Windows allows one restore point every 24 hours by default (value in minutes, 1440).
+    # Set it to 0 for this one call and put the previous value back afterwards.
+    if ($Context.RestoreLimit) { $previous = $Context.RestoreLimit.Value } else { $previous = Get-UdpRestorePointLimit }
+    try {
+        Set-ItemProperty -Path $script:RestorePointKey -Name $script:RestorePointFrequencyValue -Value 0 -Type DWord -ErrorAction Stop
+        Write-UdpLog "Creating restore point '$Description' (this can take a minute)" -Level Info
+        Checkpoint-Computer -Description $Description -RestorePointType 'MODIFY_SETTINGS' -ErrorAction Stop
     }
-    return New-UdpStepResult -Status Failed -Message 'Windows did not report the new restore point.'
+    finally {
+        if ($null -ne $previous) { Set-ItemProperty -Path $script:RestorePointKey -Name $script:RestorePointFrequencyValue -Value $previous -Type DWord -ErrorAction SilentlyContinue }
+        else { Remove-ItemProperty -Path $script:RestorePointKey -Name $script:RestorePointFrequencyValue -ErrorAction SilentlyContinue }
+    }
+    # Checkpoint-Computer is silent when Windows did not make one.
+    if (@(Get-ComputerRestorePoint -ErrorAction Stop | Where-Object { $_.Description -eq $Description }).Count -eq 0) { throw 'Windows did not report the new restore point.' }
+}
+
+# The restore point from the beginning of a run that goes on now: a step result when it is still there,
+# otherwise nothing, and a new one is made.
+function Get-UdpKeptRestorePoint {
+    param([Parameter(Mandatory)][hashtable]$Context, [string]$Name)
+    if (-not $Name) { return $null }
+    try { if (@(Get-UdpRestorePoints | Where-Object { $_.Name -eq $Name }).Count -eq 0) { return $null } }
+    catch {
+        Write-UdpLog "Windows does not say whether the restore point '$Name' still exists: $($_.Exception.Message)" -Level Detail
+        return $null
+    }
+    $Context.RestorePoint = $Name
+    return New-UdpStepResult -Status Success -Message "The restore point from the beginning of this run is kept: '$Name'."
 }
 
 # ---------------------------------------------------------------- Windows' own updates
@@ -179,9 +218,9 @@ function Get-UdpLastWindowsUpdate {
 
 # ---------------------------------------------------------------- is it still there?
 
-# The restore points Windows has right now, newest first. Own: made by UDP. Updated: Windows has updated
-# itself since then, see Restart-UdpToRecovery. Throws when Windows does not say, so "none" always means
-# none.
+# The restore points Windows has right now, newest first. Own: made by UDP; Late: in the middle of a run, so
+# the first part of that run is in it. Updated: Windows has updated itself since then, see
+# Restart-UdpToRecovery. Throws when Windows does not say, so "none" always means none.
 function Get-UdpRestorePoints {
     param([hashtable]$Context)
     $points = @(Get-ComputerRestorePoint -ErrorAction Stop | Sort-Object -Property SequenceNumber -Descending)
@@ -194,6 +233,7 @@ function Get-UdpRestorePoints {
             Name    = [string]$point.Description
             Date    = $date
             Own     = ([string]$point.Description).StartsWith($script:RestorePointName)
+            Late    = ([string]$point.Description).StartsWith($script:RestorePointName) -and ([string]$point.Description).EndsWith($script:RestorePointLate)
             Updated = ($update -gt $date)
         }
     }
@@ -216,7 +256,7 @@ function Test-UdpRestorePointKept {
 # ---------------------------------------------------------------- going back to one
 
 function Get-UdpRestoreNotePath {
-    return (Join-Path $env:ProgramData 'UDP\restore.json')
+    return (Join-Path (Get-UdpDataFolder) 'restore.json')
 }
 
 # When Windows has updated itself after the restore point, a restore that is started from inside Windows
@@ -280,7 +320,7 @@ function Invoke-UdpSystemRestore {
     }
 
     # From here on Windows restores at the next restart. The report of the last run would compare
-    # nothing any more.
+    # nothing any more, and there is nothing left to continue.
     try {
         Set-UdpReportDone
         Unregister-UdpRestartTask -Context $Context
@@ -288,8 +328,12 @@ function Invoke-UdpSystemRestore {
         Write-UdpFileSafely -Path (Get-UdpRestoreNotePath) -Text (ConvertTo-Json -InputObject $note)
     }
     catch { Write-UdpLog "Could not note the restore: $($_.Exception.Message)" -Level Warning }
+    $code = Invoke-UdpProcess -FilePath (Join-Path $env:SystemRoot 'System32\shutdown.exe') -ArgumentList @('/r', '/t', '15', '/c', 'UDP: Windows restarts and restores this PC. Do not switch it off.') -Label 'shutdown'
+    if ($code -ne 0) {
+        Write-UdpLog "This PC did not restart by itself (code $code)." -Level Warning
+        return New-UdpStepResult -Status Success -Message 'Windows is ready to restore this PC, but it did not restart by itself. Save your work and restart it now in the Start menu: it is restored during that restart.'
+    }
     Write-UdpLog 'Windows restarts now and restores this PC.' -Level Success
-    Start-Process -FilePath (Join-Path $env:SystemRoot 'System32\shutdown.exe') -ArgumentList '/r /t 15 /c "UDP: Windows restarts and restores this PC. Do not switch it off."' -WindowStyle Hidden
     return New-UdpStepResult -Status Success -Message 'Windows restarts in a few seconds and restores this PC.'
 }
 
@@ -301,12 +345,16 @@ function Get-UdpRestoreOutcome {
     try {
         $note = [System.IO.File]::ReadAllText($path) | ConvertFrom-Json
         if ((Get-CimInstance -ClassName Win32_OperatingSystem -ErrorAction Stop).LastBootUpTime -lt [datetime]$note.started) { return $null }
-        # 0 failed, 1 successful, 2 interrupted
         $status = [int](Invoke-CimMethod -Namespace 'root/default' -ClassName 'SystemRestore' -MethodName 'GetLastRestoreStatus' -ErrorAction Stop).ReturnValue
         Remove-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue
         $level = 'Error'
-        if ($status -eq 1) { $level = 'Success' }
-        Write-UdpLog "Windows about the restore to '$($note.name)': $(@('it failed', 'it worked', 'it was interrupted')[$status])" -Level $level
+        switch ($status) {
+            0 { $word = 'it failed' }
+            1 { $word = 'it worked'; $level = 'Success' }
+            2 { $word = 'it was interrupted' }
+            default { $word = "an answer UDP does not know ($status)" }
+        }
+        Write-UdpLog "Windows about the restore to '$($note.name)': $word" -Level $level
         return [pscustomobject]@{ Worked = ($status -eq 1); Date = [datetime]$note.date }
     }
     catch {

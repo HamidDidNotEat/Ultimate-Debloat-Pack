@@ -1,7 +1,7 @@
 # Getting a verified copy of a portable tool (ShutUp10++, Autoruns).
 # Sources are tried in the order set by "preferredSource" in config/tools.json. When one fails, the
 # next one is tried. A file that does not pass its signature check is deleted, never run; if no
-# source gives a file that passes, the step is skipped and the reason is logged.
+# source gives a file that passes, the step fails with the reason.
 
 function Get-UdpPortableTool {
     param(
@@ -40,7 +40,7 @@ function Get-UdpPortableTool {
             Write-UdpLog "Getting $($tool.name) via $source failed: $($_.Exception.Message)" -Level Warning
         }
     }
-    if ($unsafe) { throw (New-Object System.Security.SecurityException("$unsafe The step is skipped for safety.")) }
+    if ($unsafe) { throw (New-Object System.Security.SecurityException($unsafe)) }
     throw "Could not get a verified copy of $($tool.name) from any source."
 }
 
@@ -51,8 +51,33 @@ function Assert-UdpSignature {
     )
     $check = Test-UdpSignature -Path $Path -ExpectedSigner $Tool.integrity.expectedSigner
     if (-not $check.Valid) {
-        throw (New-Object System.Security.SecurityException("$($Tool.name) failed the signature check ($($check.Reason))."))
+        throw (New-Object System.Security.SecurityException("$($Tool.name) failed its safety check ($($check.Reason)), so it was not used."))
     }
+}
+
+# Unpacks a whole archive that was checked before.
+function Expand-UdpZip {
+    param([Parameter(Mandatory)][string]$Zip, [Parameter(Mandatory)][string]$Destination)
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    Invoke-UdpFileRetry { if (Test-Path -LiteralPath $Destination) { Remove-Item -LiteralPath $Destination -Recurse -Force -ErrorAction Stop } }
+    Invoke-UdpFileRetry { [System.IO.Compression.ZipFile]::ExtractToDirectory($Zip, $Destination) }
+}
+
+# Takes one file out of a ZIP archive. Only the program itself is checked, so nothing else of the archive
+# may lie next to it: a program can load what it finds in its own folder.
+function Expand-UdpZipEntry {
+    param([Parameter(Mandatory)][string]$Zip, [Parameter(Mandatory)][string]$Name, [Parameter(Mandatory)][string]$Destination)
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $archive = Invoke-UdpFileRetry { [System.IO.Compression.ZipFile]::OpenRead($Zip) }
+    try {
+        $entries = @($archive.Entries | Where-Object { $_.Name -eq $Name })
+        if ($entries.Count -ne 1) { throw "$(Split-Path -Leaf $Zip) has $($entries.Count) files with the name $Name instead of one." }
+        [void][System.IO.Directory]::CreateDirectory($Destination)
+        $file = Join-Path $Destination $Name
+        [System.IO.Compression.ZipFileExtensions]::ExtractToFile($entries[0], $file, $true)
+        return $file
+    }
+    finally { $archive.Dispose() }
 }
 
 # The vendor's own download. What is checked is the program itself, so an archive is unpacked first.
@@ -67,11 +92,8 @@ function Get-UdpPortableFromDirect {
         try {
             $exe = $file
             if ($Tool.direct.archive -eq 'zip') {
-                $extracted = Join-Path $folder 'extracted'
                 Set-UdpStepText "Unpacking $($Tool.name)"
-                Expand-Archive -LiteralPath $file -DestinationPath $extracted -Force -ErrorAction Stop
-                $exe = Get-ChildItem -LiteralPath $extracted -Recurse -File -Filter $ExeName | Select-Object -First 1 -ExpandProperty FullName
-                if (-not $exe) { throw "$ExeName was not found in $($Tool.direct.fileName)." }
+                $exe = Expand-UdpZipEntry -Zip $file -Name $ExeName -Destination (Join-Path $folder 'program')
             }
             Assert-UdpSignature -Path $exe -Tool $Tool
             return $exe
@@ -86,29 +108,29 @@ function Get-UdpPortableFromDirect {
 function Get-UdpPortableFromWinget {
     param([hashtable]$Context, $Tool, [string]$ExeName)
 
-    $before = Get-UdpWingetPackageState -Id $Tool.winget
     if ($Context.DryRun) {
         Write-UdpLog "[dry run] would install $($Tool.winget) with winget and use it once" -Level DryRun
-        return $null
+        # Not a path: nothing is there. The dry run of a step only shows this name.
+        return $ExeName
     }
 
+    # Is it one of your programs already? winget may not know; its folder on this PC tells it too.
+    $there = Get-UdpWingetPackageState -Id $Tool.winget
+    if ($there -eq 'Unknown' -and @(Find-UdpWingetPortableFile -Id $Tool.winget -Filter '*.exe').Count -eq 0) { $there = 'Missing' }
     $install = Install-UdpWingetPackage -Context $Context -Id $Tool.winget -Label $Tool.name
-    if (-not $install.Success) { throw "winget install failed (exit code $($install.ExitCode))." }
-    if ($before -eq 'Missing') {
-        # Surely not one of your programs: it comes and goes with this run.
-        if ($null -ne $Context.OwnTools) { [void]$Context.OwnTools.Add("*\$($Tool.winget)_*") }
-        Register-UdpCleanup -Description "Uninstall $($Tool.name) (installed by winget for this run only)" -Data @{ Id = $Tool.winget } -Action {
-            param($Context, $Data)
-            Uninstall-UdpWingetPackage -Context $Context -Id $Data.Id | Out-Null
-        }
-    }
+    if (-not $install.Success) { throw "winget could not install it. $(Get-UdpWingetProblem -Code $install.ExitCode)" }
+    if ($there -eq 'Missing') { Register-UdpCleanup -Context $Context -Id $Tool.winget -Name $Tool.name -Entry "*\$($Tool.winget)_*" }
 
     $candidates = @(Find-UdpWingetPortableFile -Id $Tool.winget -Filter $ExeName)
-    if ($candidates.Count -eq 0) { $candidates = @(Find-UdpWingetPortableFile -Id $Tool.winget -Filter '*.exe') }
-    if ($candidates.Count -eq 0) { throw "winget installed $($Tool.winget) but the program file was not found." }
+    if ($candidates.Count -eq 0) {
+        # winget may have given it another name. Taken only when there is just one program.
+        $candidates = @(Find-UdpWingetPortableFile -Id $Tool.winget -Filter '*.exe')
+        if ($candidates.Count -ne 1) { throw "winget installed $($Tool.winget) but $ExeName was not found." }
+    }
 
-    $exe = $candidates[0].FullName
+    # winget keeps such programs in a folder that others can write to, so UDP uses a copy of its own.
+    $exe = Join-Path (New-UdpWorkFolder -Context $Context -Name 'winget-program') $candidates[0].Name
+    Copy-Item -LiteralPath $candidates[0].FullName -Destination $exe -ErrorAction Stop
     Assert-UdpSignature -Path $exe -Tool $Tool
-
     return $exe
 }

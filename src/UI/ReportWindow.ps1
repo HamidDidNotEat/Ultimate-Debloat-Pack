@@ -1,6 +1,8 @@
-# The "What changed" window. After the restart (UDP.ps1 -Report) it first waits until Windows has
-# settled, then measures the PC and compares it with the measurement taken when the run started.
-# From the welcome page it shows a saved report.
+# The "What changed" window. After the restart (UDP.ps1 -AfterRestart) it first waits until Windows has
+# settled, then measures the PC and compares it with the measurement taken when the run started. Closed
+# before that, the report stays open and can be made from the welcome page, which also shows saved ones.
+# Everything that asks Windows something is on background threads (src\Core\Report.ps1); a timer picks up
+# what they have found, so this window never waits for Windows.
 
 $script:UdpReport = $null
 
@@ -17,60 +19,31 @@ function New-UdpReportWindow {
     Set-UdpWindowFit -Window $window
     $controls.Subtitle.Text = "Run of $(Format-UdpDate $LastRun.date) with UDP $($LastRun.version)"
     $controls.OpenFolderButton.Add_Click({
-            $folder = Join-Path $env:ProgramData 'UDP\reports'
+            $folder = Join-Path (Get-UdpDataFolder) 'reports'
             if (-not (Test-Path -LiteralPath $folder)) { New-Item -ItemType Directory -Path $folder -Force | Out-Null }
             Start-Process -FilePath explorer.exe -ArgumentList "`"$folder`""
         })
     $controls.CloseButton.Add_Click({ $script:UdpReport.Window.Close() })
     $controls.MeasureAgainButton.Add_Click({ Start-UdpReportMeasureAgain })
 
-    # The readings come from a background thread (Start-UdpReportSampler); this timer only picks
-    # up each new one, so the window never waits for Windows.
-    $timer = New-Object System.Windows.Threading.DispatcherTimer
-    $timer.Interval = [TimeSpan]::FromSeconds(1)
-    $timer.Add_Tick({ Update-UdpReportWait })
+    $timer = New-UdpTimer -Milliseconds 1000 -Action { Update-UdpReportWait }
     $window.Add_Closed({ Stop-UdpReportSampler })
 
     $script:UdpReport = @{
         Context = $Context; LastRun = $LastRun; Window = $window; Controls = $controls; Started = (Get-Date); Calm = 0; Timer = $timer
-        Mode = 'wait'; RamSamples = (New-Object 'System.Collections.Generic.List[double]'); Sampler = $null; SeenCount = 0
+        RamSamples = (New-Object 'System.Collections.Generic.List[double]'); Sampler = $null; SeenCount = 0
+        # Mode: wait (until Windows has settled), again (Measure again), measure (taking it), done.
+        Mode = 'wait'; Job = $null
     }
     return $window
 }
 
-# Reads the processor load, RAM in use and uptime every 5 seconds on a background thread. Right
-# after a restart, Windows' first performance query can take several seconds, and the window must
-# stay responsive meanwhile.
+# Starts the readings of processor and RAM (Invoke-UdpReportSampler).
 function Start-UdpReportSampler {
     $r = $script:UdpReport
     Stop-UdpReportSampler
-    # OwnPoints: how many restore points of UDP there are, -1 while that is not known.
-    $shared = [hashtable]::Synchronized(@{ Count = 0; Cpu = $null; Ram = $null; UptimeMinutes = 0; Stop = $false; Error = $null; OwnPoints = -1 })
-    $runspace = [System.Management.Automation.Runspaces.RunspaceFactory]::CreateRunspace()
-    $runspace.Open()
-    $shell = [System.Management.Automation.PowerShell]::Create()
-    $shell.Runspace = $runspace
-    [void]$shell.AddScript({
-            param($Root, $Shared)
-            . (Join-Path $Root 'src\Core\Report.ps1')
-            . (Join-Path $Root 'src\Core\RestorePoint.ps1')
-            try { $Shared.OwnPoints = @(Get-UdpRestorePoints | Where-Object { $_.Own }).Count } catch { }
-            $boot = (Get-CimInstance -ClassName Win32_OperatingSystem).LastBootUpTime
-            $cpuState = @{}
-            while (-not $Shared.Stop) {
-                try {
-                    $cpu = Get-UdpCpuLoad -State $cpuState
-                    $ram = Get-UdpRamInUseGB
-                    $Shared.Cpu = $cpu
-                    $Shared.Ram = $ram
-                    $Shared.UptimeMinutes = ((Get-Date) - $boot).TotalMinutes
-                    $Shared.Count++
-                }
-                catch { $Shared.Error = $_.Exception.Message }
-                for ($i = 0; $i -lt 50 -and -not $Shared.Stop; $i++) { Start-Sleep -Milliseconds 100 }
-            }
-        }).AddArgument($r.Context.Root).AddArgument($shared)
-    $r.Sampler = @{ Shell = $shell; Runspace = $runspace; Shared = $shared; Handle = $shell.BeginInvoke() }
+    $readings = [hashtable]::Synchronized(@{ Count = 0; Cpu = $null; Ram = $null; UptimeMinutes = 0; Stop = $false; Error = $null; OwnPoints = -1 })
+    $r.Sampler = @{ Shared = $readings; Job = (Start-UdpBackground -Context $r.Context -Function 'Invoke-UdpReportSampler' -Parameters @{ Readings = $readings }) }
     $r.SeenCount = 0
 }
 
@@ -78,8 +51,7 @@ function Stop-UdpReportSampler {
     $r = $script:UdpReport
     if (-not $r -or -not $r.Sampler) { return }
     $r.Sampler.Shared.Stop = $true
-    # Ask it to stop without waiting: a reading in progress may take a few seconds to return.
-    try { [void]$r.Sampler.Shell.BeginStop($null, $null) } catch { }
+    [void](Stop-UdpBackground -Job $r.Sampler.Job)
     $r.Sampler = $null
 }
 
@@ -133,11 +105,7 @@ function Show-UdpReportTable {
         & $addCell $row.Change ($i + 1) 3 $false $color
     }
 
-    $c.Notes.Text = "Before: measured when you clicked Start, $($Before.UptimeMinutes) min after Windows started. " +
-    "After: measured $($After.UptimeMinutes) min after Windows started. " +
-    'The counts are exact. RAM in use is read the way Task Manager shows it, as the middle value of several readings, but it depends on what is open. ' +
-    'Right after the changes, Windows keeps working in the background for a while (search index, antivirus scan) and that holds RAM: if the PC was still busy, click Measure again in a few minutes. ' +
-    'Reports are saved in C:\ProgramData\UDP\reports.'
+    $c.Notes.Text = "$(Get-UdpReportNotes -Before $Before -After $After) Reports are saved in $(Join-Path (Get-UdpDataFolder) 'reports')."
 }
 
 # Called every second while measuring; acts on each new reading from the background thread (one
@@ -148,10 +116,13 @@ function Show-UdpReportTable {
 # 'again' (Measure again button): measure after 30 seconds of readings.
 function Update-UdpReportWait {
     $r = $script:UdpReport
+    if ($r.Mode -eq 'measure') { Complete-UdpReportMeasure; return }
     $waited = ((Get-Date) - $r.Started).TotalMinutes
-    if ($r.Mode -eq 'wait' -and $waited -ge 10) { Complete-UdpReportMeasure; return }
+    if ($r.Mode -eq 'wait' -and $waited -ge 10) { Start-UdpReportMeasure; return }
     if (-not $r.Sampler) { return }
     $shared = $r.Sampler.Shared
+    # Windows does not say how busy it is: then only the time counts, and the report goes without RAM.
+    if ($shared.Error -and $shared.Count -eq 0 -and ($r.Mode -eq 'again' -or $waited -ge 4)) { Start-UdpReportMeasure; return }
     if ($shared.OwnPoints -eq 0 -and $r.Controls.RestoreBox.Visibility -ne 'Visible' -and (Test-UdpRestorePointMade -LastRun $r.LastRun)) {
         $r.Controls.RestoreBox.Visibility = 'Visible'
         Write-UdpLog 'Windows has deleted UDP''s restore point.' -Level Warning
@@ -167,37 +138,47 @@ function Update-UdpReportWait {
     if ($null -ne $cpu) { $cpuText = "at $cpu%" }
 
     if ($r.Mode -eq 'again') {
-        $r.Controls.WaitText.Text = "Measuring again: reading RAM for 30 seconds (processor $cpuText)..."
-        if ($r.RamSamples.Count -ge 6) { Complete-UdpReportMeasure }
+        $r.Controls.WaitText.Text = "Measuring again: reading RAM for about 30 seconds (processor $cpuText)..."
+        if ($r.RamSamples.Count -ge 6) { Start-UdpReportMeasure }
         return
     }
 
     if ($uptime -ge 4 -and $null -ne $cpu -and $cpu -lt 25) { $r.Calm++ } else { $r.Calm = 0 }
-    $r.Controls.WaitText.Text = "Waiting for Windows to settle before measuring (processor $cpuText, PC on for $([int]$uptime) min). This takes a few minutes at most."
-    if ($r.Calm -ge 6 -and $r.RamSamples.Count -ge 6) { Complete-UdpReportMeasure }
+    $r.Controls.WaitText.Text = "Waiting for Windows to settle before measuring (processor $cpuText, PC on for $([int]$uptime) min). This takes 4 to 10 minutes. You can use the PC meanwhile, or close this window: UDP's first page then has a button to see what changed."
+    if ($r.Calm -ge 6 -and $r.RamSamples.Count -ge 6) { Start-UdpReportMeasure }
 }
 
-# Takes the "after" measurement, saves the report and shows the table.
-function Complete-UdpReportMeasure {
+# Takes the "after" measurement and saves the report, on a background thread (Invoke-UdpReportMeasure).
+function Start-UdpReportMeasure {
     $r = $script:UdpReport
-    $r.Timer.Stop()
+    $r.Mode = 'measure'
     Stop-UdpReportSampler
     $r.Controls.WaitText.Text = 'Measuring this PC...'
-    $r.Window.Dispatcher.Invoke([action] {}, [System.Windows.Threading.DispatcherPriority]::Render)
-    try {
-        $ram = -1
-        if ($r.RamSamples.Count -gt 0) { $ram = Get-UdpMedian -Values $r.RamSamples.ToArray() }
-        $after = Get-UdpSnapshot -RamGB $ram
-        Save-UdpReport -LastRun $r.LastRun -After $after | Out-Null
-        Save-UdpReviewList -Context $r.Context
-        Show-UdpReportTable -Before $r.LastRun.before -After $after
-        $r.Controls.MeasureAgainButton.Visibility = 'Visible'
-        $r.Controls.MeasureAgainButton.IsEnabled = $true
+    $ram = -1
+    if ($r.RamSamples.Count -gt 0) { $ram = Get-UdpMedian -Values $r.RamSamples.ToArray() }
+    $r.Job = Start-UdpBackground -Context $r.Context -Function 'Invoke-UdpReportMeasure' -Parameters @{ LastRun = $r.LastRun; RamGB = $ram }
+}
+
+# Called by the timer until that is done: shows the table.
+function Complete-UdpReportMeasure {
+    $r = $script:UdpReport
+    if (-not $r.Job.Shared.Done) { return }
+    $r.Timer.Stop()
+    $r.Mode = 'done'
+    $after = @($r.Job.Shared.Result | Where-Object { $_ -is [System.Collections.IDictionary] })[0]
+    $problem = $r.Job.Shared.Error
+    [void](Stop-UdpBackground -Job $r.Job)
+    $r.Job = $null
+    $r.Controls.MeasureAgainButton.Visibility = 'Visible'
+    $r.Controls.MeasureAgainButton.IsEnabled = $true
+    if (-not $after) {
+        if (-not $problem) { $problem = 'there was no result.' }
+        $r.Controls.WaitText.Text = "The measurement failed: $problem You can try it once more with the button below."
+        return
     }
-    catch {
-        $r.Controls.WaitText.Text = "The measurement failed: $($_.Exception.Message)"
-        Write-UdpLog "Report measurement failed: $($_.Exception.Message)" -Level Error
-    }
+    # The report is saved now (Set-UdpReportDone), so it is not waiting any more.
+    $r.LastRun = (Get-UdpState).LastRun
+    Show-UdpReportTable -Before $r.LastRun.before -After $after
 }
 
 # Measure again: 30 seconds of RAM readings, then a new "after" measurement (saved as a new report).
@@ -205,7 +186,7 @@ function Start-UdpReportMeasureAgain {
     $r = $script:UdpReport
     $r.Controls.MeasureAgainButton.IsEnabled = $false
     $r.Controls.WaitPanel.Visibility = 'Visible'
-    $r.Controls.WaitText.Text = 'Measuring again: reading RAM for 30 seconds...'
+    $r.Controls.WaitText.Text = 'Measuring again: reading RAM for about 30 seconds...'
     $r.RamSamples.Clear()
     $r.Mode = 'again'
     Start-UdpReportSampler
@@ -234,9 +215,12 @@ function Show-UdpReportWindow {
         $before = $LastRun.before
         $after = $LastRun.after
         if ($LastRun.reportFile -and (Test-Path -LiteralPath $LastRun.reportFile)) {
-            $saved = [System.IO.File]::ReadAllText($LastRun.reportFile) | ConvertFrom-Json
-            $before = $saved.before
-            $after = $saved.after
+            # UDP has the two measurements in its own memory too, should the file be damaged.
+            try {
+                $saved = [System.IO.File]::ReadAllText($LastRun.reportFile) | ConvertFrom-Json
+                if ($saved.before -and $saved.after) { $before = $saved.before; $after = $saved.after }
+            }
+            catch { Write-UdpLog "The saved report $($LastRun.reportFile) cannot be read: $($_.Exception.Message)" -Level Warning }
         }
         if ($before -and $after) {
             Show-UdpReportTable -Before $before -After $after
@@ -249,7 +233,10 @@ function Show-UdpReportWindow {
     }
 
     [void]$window.ShowDialog()
-    if ($script:UdpReport.Timer) { $script:UdpReport.Timer.Stop() }
+    $script:UdpReport.Timer.Stop()
+    Stop-UdpReportSampler
+    # Closed in the middle of the measurement: it only takes a moment and is saved then.
+    if ($script:UdpReport.Job) { [void](Stop-UdpBackground -Job $script:UdpReport.Job -WaitSeconds 15) }
 }
 
 # UDP.ps1 -AfterRestart, after a finished run: started once by the scheduled task.
@@ -266,9 +253,8 @@ function Show-UdpReportMode {
         Show-UdpReportWindow -Context $Context -LastRun $lastRun -Measure:(Test-UdpReportPending -LastRun $lastRun)
     }
     finally {
-        # Only now: if Windows restarts once more while the report is still waiting, it comes back.
-        # A report window that was closed early is not brought back.
-        try { Set-UdpReportDone } catch { Write-UdpLog "Could not mark the report as done: $($_.Exception.Message)" -Level Warning }
+        # Only now: if Windows restarts once more while the report is still waiting, UDP comes back. A window
+        # that was closed before the measurement does not come back, but the welcome page still has the report.
         # Some apps only go with the restart or at the sign-in after it.
         [void](Save-UdpUninstalledApps -Context $Context -By 'the last run of UDP')
         Unregister-UdpRestartTask -Context $Context

@@ -2,8 +2,8 @@
 
 - **Author:** Raphire
 - **Source:** <https://github.com/Raphire/Win11Debloat> (MIT license)
-- **How UDP gets it:** the latest GitHub release (`Win11Debloat.zip`), downloaded when the run reaches this step and checked against the `SHA256SUMS` file published with the same release. There is no winget package. The script is not Authenticode-signed, so the published checksum is the integrity check.
-- **Log:** Win11Debloat's own transcript goes to `%ProgramData%\UDP\logs\Win11Debloat`.
+- **How UDP gets it:** the GitHub release that this version of UDP was tested with (2026.12.28-r2), downloaded when the run reaches this step and checked against the SHA256 in `config/tools.json`. There is no winget package, and the script is not Authenticode-signed. Until version 0.1.20, UDP took the latest release and the checksum published with it: whoever could change the one could change the other too.
+- **Log:** Win11Debloat's own transcript goes to `%ProgramData%\UDP\logs\Win11Debloat`, in a folder for each run.
 
 ## What it does
 
@@ -27,26 +27,27 @@ The Copilot app and the widgets are not in that list: turning them off is part o
 
 Afterwards UDP looks which of these apps are still there. If one is, or if a setting could not be applied, the step ends as **Partial** and names it.
 
+If UDP cannot read Win11Debloat's app list, it cannot show you which apps would go. Then no app is removed, and UDP says so.
+
 | Choice | Arguments |
 |--------|-----------|
 | Recommended settings and the apps you ticked | `-Silent -RunDefaultsLite -RemoveApps -Apps <ids> -Language en-US` |
-| The same, if UDP cannot read Win11Debloat's app list | `-Silent -RunDefaults -Language en-US` |
 | Recommended settings, no app removal | `-Silent -RunDefaultsLite -Language en-US` |
 
 ### Win11Debloat's own window
 
 UDP opens Win11Debloat's own window and waits until you close it. You see every app and every setting, with Raphire's descriptions, in English like UDP's guide. Before it opens, UDP shows a short guide:
 
-1. On the first page, leave **Current User** selected, then click **Default Mode** to start from Win11Debloat's recommended choices, or **Custom Setup** to choose everything yourself.
+1. On the first page, leave **Current User** selected, then click **Default Mode** to start from Win11Debloat's recommended choices, or **Custom Mode** to choose everything yourself.
 2. **App Removal:** tick the apps to remove. Leave Microsoft Edge alone: UDP's Edge removal step handles it.
 3. **System Tweaks:** tick the settings to change. Do not tick *Forcefully uninstall Microsoft Edge*.
 4. **Deployment Settings:** untick *Create a system restore point*, because UDP already created one. Leave *Create a registry backup* ticked.
-5. Click **Apply Changes** and wait until Win11Debloat shows *Changes Applied*.
+5. Click **Apply Changes** and wait until Win11Debloat shows *Completed Successfully*.
 6. Close Win11Debloat's window. UDP then continues with the next step.
 
 These instructions stay on screen next to Win11Debloat. When you close it, UDP reads what Win11Debloat wrote into its log and looks itself whether the apps are gone. It names what did not work, also when Win11Debloat reports success.
 
-How UDP starts it: `powershell.exe -WindowStyle Minimized -File Win11Debloat.ps1 -Language en-US -LogPath <log folder>`. Win11Debloat opens its window when it gets no option other than its *control* parameters (`-Language`, `-LogPath`, `-WhatIf`, `-Silent` and a few others), and exits when the window is closed. Only on a PC without winget, UDP adds `-Silent`: otherwise Win11Debloat waits for a key press in its minimized console and its window never opens. That also turns off its warnings before it removes the Microsoft Store or Windows Terminal. Its console starts minimized, as Win11Debloat's own launcher does: it shows details while Win11Debloat works and closes with it.
+How UDP starts it: `powershell.exe -WindowStyle Minimized -File Win11Debloat.ps1 -Language en-US -LogPath <log folder>`. Win11Debloat opens its window when it gets no option other than its *control* parameters (`-Language`, `-LogPath`, `-WhatIf` and a few others), and exits when the window is closed. Its console starts minimized, as Win11Debloat's own launcher does: it shows details while Win11Debloat works and closes with it.
 
 ## Language
 
@@ -54,10 +55,11 @@ UDP passes `-Language en-US` in both modes, so Win11Debloat is in English like U
 
 ## Before it runs
 
-UDP reads the parameter list of the downloaded `Win11Debloat.ps1`. Any switch that no longer exists in a newer Win11Debloat release is dropped with a warning instead of breaking the run. The self-tests also check that the latest release still opens its own window with these options, and that UDP can read its app list.
+UDP reads the parameter list of the downloaded `Win11Debloat.ps1`. If it does not know one of the options that UDP uses, Win11Debloat is not started and the step fails: without its main options it would open its window in a run that nobody can see. Before UDP moves to a newer release, the self-tests check its options, its exit codes, the lines UDP reads in its output, its app list, and every button name in UDP's guide.
 
 ## Switches UDP never passes
 
+- `-RunDefaults`: it removes every recommended app without asking.
 - `-ForceRemoveEdge`: UDP's own Edge removal step handles Edge, with ave9858's `UninstallEdge.ps1` (see [edge-removal.md](edge-removal.md)). Win11Debloat's option uses an older form of the same method, without the step ave9858 added in October 2026 for current Windows versions.
 - `-CreateRestorePoint`: UDP has already created one. The default preset still asks for a restore point, but Win11Debloat skips it when one was made in the last 24 hours.
 - `-CLI`, `-Sysprep`, `-User`, `-Config`, `-RunSavedSettings`: not used by UDP.

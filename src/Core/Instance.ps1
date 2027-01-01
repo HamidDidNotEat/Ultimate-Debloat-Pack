@@ -1,4 +1,4 @@
-# Only one UDP at a time. Two of them would share %TEMP%\UDP\work and state.json, and the first one to
+# Only one UDP at a time. Two of them would share UDP's work folder and state.json, and the first one to
 # close would delete the files the other one still needs. A named mutex marks the open UDP; a named
 # event lets a second start ask it to come to the front.
 # UDP.ps1 loads this file before all others, so it uses nothing from them.
@@ -14,7 +14,9 @@ function Enter-UdpInstance {
     catch {
         # It exists and belongs to another administrator of this PC.
         if ($_.Exception.GetBaseException() -is [System.UnauthorizedAccessException]) { return $null }
-        # Anything else: better two UDPs than none.
+        # Windows does not allow a mark for the whole PC: then one for everything this person has open.
+        if ($Name -like 'Global\*') { return (Enter-UdpInstance -Name ($Name -replace '^Global', 'Local')) }
+        # Not even that: better two UDPs than none.
         return @{ Mutex = $null; Show = $null }
     }
     if (-not $created) {

@@ -4,6 +4,20 @@
 # or the report window is first drawn. UDP.ps1 loads this file before the others, so it keeps no
 # state of its own: the window is kept in the context (Splash).
 
+# UDP's logo for a window, or nothing when its file is missing.
+function Get-UdpLogo {
+    param([Parameter(Mandatory)][string]$Root)
+    $path = Join-Path $Root 'ui\logo.png'
+    if (-not (Test-Path -LiteralPath $path)) { return $null }
+    $logo = New-Object System.Windows.Media.Imaging.BitmapImage
+    $logo.BeginInit()
+    $logo.UriSource = New-Object System.Uri($path)
+    # Read now, so the file is not in use afterwards.
+    $logo.CacheOption = [System.Windows.Media.Imaging.BitmapCacheOption]::OnLoad
+    $logo.EndInit()
+    return $logo
+}
+
 function Show-UdpSplash {
     param([Parameter(Mandatory)][string]$Root, [string]$Text = 'Starting...')
 
@@ -23,13 +37,8 @@ function Show-UdpSplash {
     $row.Orientation = 'Horizontal'
     $row.Margin = New-Object System.Windows.Thickness(24, 20, 32, 20)
 
-    $logoPath = Join-Path $Root 'ui\logo.png'
-    if (Test-Path -LiteralPath $logoPath) {
-        $bitmap = New-Object System.Windows.Media.Imaging.BitmapImage
-        $bitmap.BeginInit()
-        $bitmap.UriSource = New-Object System.Uri($logoPath)
-        $bitmap.CacheOption = [System.Windows.Media.Imaging.BitmapCacheOption]::OnLoad
-        $bitmap.EndInit()
+    $bitmap = Get-UdpLogo -Root $Root
+    if ($bitmap) {
         $image = New-Object System.Windows.Controls.Image
         $image.Source = $bitmap
         $image.Width = 48
@@ -59,19 +68,23 @@ function Show-UdpSplash {
     $window.Content = $row
     $window.Tag = $status
     $window.Show()
-    # Draw it now: UDP keeps this thread busy until its own window is ready.
-    $window.Dispatcher.Invoke([action] {}, [System.Windows.Threading.DispatcherPriority]::ApplicationIdle)
+    Update-UdpSplash -Splash $window
     return $window
+}
+
+# Draws it now and lets Windows talk to it, because UDP keeps this thread busy until its own window is
+# ready. Called again and again while UDP waits, so Windows does not call the window "not responding".
+function Update-UdpSplash {
+    param($Splash)
+    if (-not $Splash) { return }
+    try { $Splash.Dispatcher.Invoke([action] {}, [System.Windows.Threading.DispatcherPriority]::ApplicationIdle) } catch { }
 }
 
 function Set-UdpSplashText {
     param($Splash, [string]$Text)
     if (-not $Splash) { return }
-    try {
-        $Splash.Tag.Text = $Text
-        $Splash.Dispatcher.Invoke([action] {}, [System.Windows.Threading.DispatcherPriority]::ApplicationIdle)
-    }
-    catch { }
+    try { $Splash.Tag.Text = $Text } catch { }
+    Update-UdpSplash -Splash $Splash
 }
 
 function Close-UdpSplash {

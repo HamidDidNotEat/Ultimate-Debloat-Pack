@@ -16,19 +16,23 @@ function New-UdpRestoreWindow {
     Set-UdpWindowLogo -Window $window -Image $controls.Logo -Root $Context.Root
     Set-UdpWindowFit -Window $window
 
-    $timer = New-Object System.Windows.Threading.DispatcherTimer
-    $timer.Interval = [TimeSpan]::FromMilliseconds(200)
-    $timer.Add_Tick({ Update-UdpRestoreWindow })
+    $timer = New-UdpTimer -Milliseconds 200 -Action { Update-UdpRestoreWindow }
 
     # Mode: look (asking Windows), list, restore, restart (Windows is about to restart).
     # LastRun: when UDP last began to change this PC.
-    $script:UdpRestore = @{ Context = $Context; Window = $window; Controls = $controls; Timer = $timer; Mode = 'look'; Job = $null; LastRun = [datetime]::MaxValue }
+    # RunPoint: the restore point from the beginning of that run.
+    $script:UdpRestore = @{ Context = $Context; Window = $window; Controls = $controls; Timer = $timer; Mode = 'look'; Job = $null; LastRun = [datetime]::MaxValue; RunPoint = '' }
     $lastRun = (Get-UdpState).LastRun
-    if ($lastRun -and $lastRun.date) { $script:UdpRestore.LastRun = [datetime]$lastRun.date }
+    if ($lastRun -and $lastRun.date) { $script:UdpRestore.LastRun = [datetime](@($lastRun.started, $lastRun.date | Where-Object { $_ })[0]) }
+    if ($lastRun -and $lastRun.restorePoint) { $script:UdpRestore.RunPoint = [string]$lastRun.restorePoint }
 
     $controls.CloseButton.Add_Click({ $script:UdpRestore.Window.Close() })
     $controls.RestoreButton.Add_Click({ Start-UdpRestore })
-    $controls.WindowsButton.Add_Click({ Start-Process -FilePath (Join-Path $env:SystemRoot 'System32\rstrui.exe') })
+    $controls.WindowsButton.Add_Click({
+            Invoke-UdpClick -Problem "Windows' own System Restore could not be opened. You can start it yourself: press the Windows key and R, type rstrui and press Enter." -Action {
+                Start-Process -FilePath (Join-Path $env:SystemRoot 'System32\rstrui.exe') -ErrorAction Stop
+            }
+        })
     # Once Windows has been told to restore, closing the window would not stop it.
     $window.Add_Closing({ param($sender, $eventArgs) $eventArgs.Cancel = ($script:UdpRestore.Mode -eq 'restore') })
     Start-UdpRestoreLook
@@ -67,21 +71,20 @@ function Show-UdpRestoreList {
         return
     }
 
-    # UDP's own come first: that is what most people are looking for. Chosen is the first one that can
-    # undo UDP's changes. Windows also makes some later, and going back to those would undo nothing.
+    # UDP's own come first: that is what most people are looking for. Chosen is the newest one that undoes the
+    # whole last run. Windows also makes some later, and going back to those would undo nothing.
+    $own = @($Points | Where-Object { $_.Own })
     $chosen = $false
-    foreach ($point in @($Points | Where-Object { $_.Own }) + @($Points | Where-Object { -not $_.Own })) {
-        $late = -not $point.Own -and $point.Date -gt $r.LastRun
-        $text = "$(Format-UdpDate $point.Date): before UDP changed this PC"
-        if (-not $point.Own) { $text = "$(Format-UdpDate $point.Date): $($point.Name)" }
-        if ($late) { $text += ' (made after UDP''s changes, so it does not undo them)' }
+    foreach ($point in $own + @($Points | Where-Object { -not $_.Own })) {
+        $helps = -not $point.Late
+        if (-not $point.Own -and $point.Date -gt $r.LastRun) { $helps = $false }
         $choice = New-Object System.Windows.Controls.RadioButton
         $choice.GroupName = 'RestorePoint'
-        $choice.Content = New-UdpTextBlock -Text $text -Style 'Body' -Margin (New-Object System.Windows.Thickness(0))
+        $choice.Content = New-UdpTextBlock -Text (Get-UdpRestorePointText -Point $point -Own $own -LastRun $r.LastRun -RunPoint $r.RunPoint) -Style 'Body' -Margin (New-Object System.Windows.Thickness(0))
         $choice.Tag = $point
         $choice.ToolTip = $point.Name
-        $choice.IsChecked = (-not $chosen -and -not $late)
-        if (-not $late) { $chosen = $true }
+        $choice.IsChecked = (-not $chosen -and $helps)
+        if ($helps) { $chosen = $true }
         $choice.Add_Checked({ Update-UdpRestoreChoice })
         [void]$c.PointList.Children.Add($choice)
     }
@@ -94,6 +97,27 @@ function Show-UdpRestoreList {
     $c.WhatCard.Visibility = 'Visible'
     if ($r.Context.DryRun) { $c.StatusText.Text = 'Dry run: nothing will be restored.' }
     Update-UdpRestoreChoice
+}
+
+# What a restore point undoes, in a few words. $Own: all of UDP's, newest first. $RunPoint: the name of the one
+# from the last run, which can be gone or never have been made. Versions before 0.1.21 did not note it.
+function Get-UdpRestorePointText {
+    param([Parameter(Mandatory)]$Point, [object[]]$Own, [datetime]$LastRun, [string]$RunPoint)
+    $date = Format-UdpDate $Point.Date
+    if (-not $Point.Own) {
+        if ($Point.Date -gt $LastRun) { return "${date}: $($Point.Name) (made after UDP's changes, so it does not undo them)" }
+        return "${date}: $($Point.Name)"
+    }
+    if ($Point.Late) { return "${date}: in the middle of a run of UDP that was cut off (keeps what its first part had changed)" }
+    $newest = @($Own | Where-Object { -not $_.Late })[0]
+    $older = @($Own | Where-Object { $_.Date -lt $Point.Date })
+    $isLast = -not $newest -or $newest.Number -eq $Point.Number
+    if ($RunPoint) { $isLast = $Point.Name -eq $RunPoint }
+    # A run without a restore point: this one is older than the last run.
+    elseif ($Point.Date -lt $LastRun.AddHours(-1)) { $isLast = $false }
+    if (-not $isLast) { return "${date}: before an earlier run of UDP (undoes all runs since then)" }
+    if ($older.Count -gt 0) { return "${date}: before the last run of UDP (keeps what earlier runs had changed)" }
+    return "${date}: before UDP changed this PC"
 }
 
 # The chosen moment decides the way: from inside Windows, or from the recovery menu.
@@ -119,7 +143,7 @@ function Request-UdpRestoreConsent {
     param([Parameter(Mandatory)]$Point)
     $question = "Put Windows back to how it was on $(Format-UdpDate $Point.Date)?`r`n`r`nSave your work in other programs first. Windows restarts by itself, and this takes 10 to 30 minutes. It cannot be stopped once it has started."
     if ($Point.Updated) { $question = "Restart this PC into Windows' recovery menu now?`r`n`r`nSave your work in other programs first, and take a photo of the steps in this window: UDP cannot show them there." }
-    return ([System.Windows.MessageBox]::Show($script:UdpRestore.Window, $question, 'UDP', 'YesNo', 'Warning', 'No') -eq 'Yes')
+    return (Request-UdpYesNo -Text $question -Icon 'Warning' -Default 'No' -Owner $script:UdpRestore.Window)
 }
 
 function Start-UdpRestore {
@@ -149,7 +173,7 @@ function Update-UdpRestoreWindow {
     $c = $r.Controls
     $result = @($r.Job.Shared.Result | Where-Object { $_ })
     $problem = $r.Job.Shared.Error
-    Stop-UdpBackground -Job $r.Job
+    [void](Stop-UdpBackground -Job $r.Job)
     $r.Job = $null
 
     if ($r.Mode -eq 'look') {
@@ -194,5 +218,5 @@ function Show-UdpRestoreWindow {
     $script:UdpRestore.Timer.Start()
     [void]$window.ShowDialog()
     $script:UdpRestore.Timer.Stop()
-    Stop-UdpBackground -Job $script:UdpRestore.Job
+    [void](Stop-UdpBackground -Job $script:UdpRestore.Job)
 }

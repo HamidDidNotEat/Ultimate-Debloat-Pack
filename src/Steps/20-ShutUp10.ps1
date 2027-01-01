@@ -9,7 +9,7 @@
 # whichever way UDP is started.
 function Get-UdpShutUp10ChosenPath {
     param([hashtable]$Context)
-    return (Join-Path $env:ProgramData "UDP\$((Get-UdpToolConfig -Context $Context -Id 'shutup10').userConfigFile)")
+    return (Join-Path (Get-UdpDataFolder) (Get-UdpToolConfig -Context $Context -Id 'shutup10').userConfigFile)
 }
 
 # The settings file UDP uses: the one you chose, or config\ooshutup10.cfg in UDP's own folder.
@@ -112,12 +112,7 @@ function Invoke-UdpShutUp10 {
         if ($config.Problem) { return New-UdpStepResult -Status Skipped -Message "Your settings file ($configPath) cannot be used. $($config.Problem)" }
     }
 
-    try {
-        $exe = Get-UdpPortableTool -Context $Context -ToolId 'shutup10' -ExeName $tool.exeName
-    }
-    catch [System.Security.SecurityException] {
-        return New-UdpStepResult -Status Skipped -Message $_.Exception.Message
-    }
+    $exe = Get-UdpPortableTool -Context $Context -ToolId 'shutup10' -ExeName $tool.exeName
 
     if ($Options.Mode -eq 'Silent') {
         if ($Context.DryRun) {
@@ -126,8 +121,9 @@ function Invoke-UdpShutUp10 {
         }
         Set-UdpStepText 'Applying the settings from your file'
         $exitCode = Invoke-UdpProcess -FilePath $exe -ArgumentList @($configPath, '/quiet') -Label 'ShutUp10++'
-        if ($exitCode -ne 0) { return New-UdpStepResult -Status Failed -Message "ShutUp10++ exited with code $exitCode." }
-        return New-UdpStepResult -Status Success -Message "The $($config.Settings) settings from your file were applied."
+        if ($exitCode -eq $script:UdpStoppedCode) { return New-UdpStepResult -Status Failed -Message 'You stopped ShutUp10++ before it was finished, so perhaps only a part of your settings was applied.' }
+        if ($exitCode -ne 0) { return New-UdpStepResult -Status Failed -Message "ShutUp10++ ended with code $exitCode, so your settings were perhaps not applied." }
+        return New-UdpStepResult -Status Success -Message "ShutUp10++ took the $($config.Settings) settings from your file and reported no error."
     }
 
     $arguments = @(Get-UdpShutUp10GuiArguments -Context $Context)

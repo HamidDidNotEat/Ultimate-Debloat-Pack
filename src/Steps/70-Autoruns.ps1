@@ -63,12 +63,7 @@ Close Autoruns with the X. UDP continues automatically.
 function Invoke-UdpAutoruns {
     param([hashtable]$Context, [hashtable]$Options)
 
-    try {
-        $exe = Get-UdpPortableTool -Context $Context -ToolId 'autoruns' -ExeName (Get-UdpAutorunsExeName -Context $Context)
-    }
-    catch [System.Security.SecurityException] {
-        return New-UdpStepResult -Status Skipped -Message $_.Exception.Message
-    }
+    $exe = Get-UdpPortableTool -Context $Context -ToolId 'autoruns' -ExeName (Get-UdpAutorunsExeName -Context $Context)
 
     if ($Context.DryRun) {
         Write-UdpLog '[dry run] would show the Autoruns guide, open Autoruns and wait until it is closed' -Level DryRun

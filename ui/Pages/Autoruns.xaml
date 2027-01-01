@@ -27,6 +27,6 @@
         </Border>
 
         <TextBlock Style="{StaticResource Muted}" Margin="0,8,0,0"
-                   Text="Source: download.sysinternals.com (Sysinternals license). The download must be signed by Microsoft Corporation, otherwise the step is skipped. It is portable and deleted at the end."/>
+                   Text="Source: download.sysinternals.com (Sysinternals license). The download must be signed by Microsoft Corporation, otherwise UDP does not use it. It is portable and deleted at the end."/>
     </StackPanel>
 </ScrollViewer>
