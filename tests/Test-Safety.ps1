@@ -92,7 +92,9 @@ exit 5
         $problem = Start-UdpElevated -Zip (& $pack $loader) -Switches 'DryRun', 'AfterRestart'
         & $wait $ran
         $parts = @([System.IO.File]::ReadAllText($ran) -split '\|')
-        Assert-Udp (-not $problem -and $parts[0] -like "$([System.Management.Automation.WildcardPattern]::Escape($data))\UDP-run-*\files" -and ($parts[1..5] -join ',') -eq "True,False,True,$me,STA") 'UDP runs from a new folder and gets its switches'
+        # Only the end of the path: %TEMP% can have a short name (RUNNER~1), which PowerShell writes out.
+        $end = [System.Management.Automation.WildcardPattern]::Escape("$(Split-Path -Leaf $workDir)\$(Split-Path -Leaf $data)")
+        Assert-Udp (-not $problem -and $parts[0] -like "*\$end\UDP-run-*\files" -and ($parts[1..5] -join ',') -eq "True,False,True,$me,STA") 'UDP runs from a new folder and gets its switches'
         Assert-Udp ((& $left) -eq 0) 'Afterwards nothing of it is left behind'
         for ($i = 0; $i -lt 100 -and (Get-Process -Id $parts[6] -ErrorAction SilentlyContinue); $i++) { Start-Sleep -Milliseconds 100 }
         Assert-Udp ($i -lt 100) 'and its PowerShell ends, even when one of its threads is stuck'
@@ -152,6 +154,8 @@ exit 5
         $mine = Join-Path $workDir 'mine.txt'
         [System.IO.File]::WriteAllText($mine, 'x')
         $open = [System.IO.File]::GetAccessControl($mine)
+        # What an administrator makes can belong to the administrators from the start, as on GitHub's PCs.
+        $open.SetOwner((New-Object System.Security.Principal.SecurityIdentifier($me)))
         $open.SetAccessRuleProtection($true, $true)
         $open.AddAccessRule((New-Object System.Security.AccessControl.FileSystemAccessRule((New-Object System.Security.Principal.SecurityIdentifier('S-1-1-0')), 'FullControl', 'Allow')))
         [System.IO.File]::SetAccessControl($mine, $open)
@@ -988,9 +992,10 @@ function Invoke-TestPolite { param($Context) while (-not $Context.Sync.StopNow) 
             $key = 'HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\UDP-test'
             $reg = Join-Path $workDir 'damaged.reg'
             [System.IO.File]::WriteAllText($reg, "Windows Registry Editor Version 5.00`r`n`r`n[HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Uninstall\UDP-test]`r`n""DisplayName""=""UDP test""`r`n""NoModify""=hex(4):01,00`r`n", [System.Text.Encoding]::Unicode)
-            & "$env:SystemRoot\System32\reg.exe" import $reg 2>$null
+            # reg.exe says on the error stream that it worked, and 'Stop' would end the check there.
+            & { $ErrorActionPreference = 'Continue'; & "$env:SystemRoot\System32\reg.exe" import $reg 2>$null }
             $there = @(Get-UdpInstalledPrograms | Where-Object { $_.name -eq 'UDP test' }).Count
-            & "$env:SystemRoot\System32\reg.exe" delete $key /f 2>$null | Out-Null
+            & { $ErrorActionPreference = 'Continue'; & "$env:SystemRoot\System32\reg.exe" delete $key /f 2>$null | Out-Null }
             Assert-Udp ($there -eq 1) 'A damaged entry in it does not stop UDP'
         }
     }
